@@ -1,0 +1,15 @@
+.git
+.crush
+.pytest_cache
+venv
+__pycache__
+**/__pycache__
+**/*.py[cod]
+samples
+raw_files
+docs
+tests
+catalog_studio/uploads
+catalog_studio/exports
+catalog_studio/snapshots
+catalog_studio/catalog_metadata.json

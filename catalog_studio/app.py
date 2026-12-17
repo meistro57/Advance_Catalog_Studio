@@ -122,12 +122,21 @@ def index():
     container_up = docker_ops.container_is_running()
     attached = []
     if not container_up:
-        flash(
-            f"SQL Server container '{config.CONTAINER_NAME}' is not running, so no "
-            "catalogs can be attached or browsed. Start it with: "
-            f"docker start {config.CONTAINER_NAME}",
-            "danger",
-        )
+        if docker_ops.local_mode():
+            flash(
+                f"SQL Server is not reachable at "
+                f"{config.DB_CONFIG['server']}:{config.DB_CONFIG['port']}, so no "
+                "catalogs can be attached or browsed. Check that the bundled "
+                "database service is running.",
+                "danger",
+            )
+        else:
+            flash(
+                f"SQL Server container '{config.CONTAINER_NAME}' is not running, so no "
+                "catalogs can be attached or browsed. Start it with: "
+                f"docker start {config.CONTAINER_NAME}",
+                "danger",
+            )
     else:
         try:
             attached = db.list_databases()
@@ -168,6 +177,7 @@ def index():
         exports=exports,
         exports_status=exports_status,
         container_up=container_up,
+        local_sql=docker_ops.local_mode(),
         meta=meta,
         catalog_types=CATALOG_TEMPLATES,
         as_versions=sorted(config.SUPPORTED_AS_VERSIONS),
@@ -1930,4 +1940,6 @@ def delete_row_route(database, table, pk_val):
 
 
 if __name__ == "__main__":
-    app.run(debug=True, host="0.0.0.0", port=5050)
+    debug = os.environ.get("CATALOG_STUDIO_DEBUG", "1").strip().lower() not in {"0", "false", "no", "off"}
+    port = int(os.environ.get("PORT", "5050"))
+    app.run(debug=debug, host="0.0.0.0", port=port)

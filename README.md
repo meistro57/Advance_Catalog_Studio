@@ -118,6 +118,31 @@ Catalog Studio is an active, early-stage workshop tool built from real Advance S
 - Python 3.12 or newer
 - An exported Advance Steel catalog `.mdf` / `.ldf` pair if you want to modify an existing catalog
 
+### Self-contained Docker stack
+
+To run the workbench together with its own SQL Server 2019, with no external
+database and no Docker socket needed by the app:
+
+```bash
+git clone https://github.com/meistro57/Advance_Catalog_Studio.git
+cd Advance_Catalog_Studio
+docker compose up -d --build
+```
+
+Open [http://localhost:5050](http://localhost:5050). The compose stack runs both
+containers (`app` and `db`), keeps SQL Server on a private network only (its
+port 1433 is **not** published to the host, so nothing outside the stack can
+use it), and stores uploads, exports, snapshots, metadata and SQL Server data
+in named volumes. Override the `sa` password with `MSSQL_SA_PASSWORD` if needed;
+the default matches this quick start. Stop the stack with
+`docker compose down` (add `-v` to discard its volumes).
+
+The app detects this mode through `CATALOG_STUDIO_LOCAL_SQL=1` (set by
+`docker-compose.yml`): it moves catalog files directly in the shared attach
+volume instead of calling the `docker` CLI, and checks SQL Server over TCP.
+
+The manual host-based setup below still works.
+
 ### 1. Clone and install
 
 ```bash

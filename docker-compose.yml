@@ -1,0 +1,49 @@
+services:
+  db:
+    image: mcr.microsoft.com/mssql/server:2019-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:-Scratch2026!Pw}"
+    volumes:
+      - mssql-data:/var/opt/mssql
+      - attach-data:/var/opt/mssql/attach
+    # SQL Server is deliberately not published to the host: only the app
+    # service on this private network can reach it.
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/1433'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  app:
+    build: .
+    environment:
+      CATALOG_STUDIO_LOCAL_SQL: "1"
+      CATALOG_STUDIO_DB_SERVER: "db"
+      CATALOG_STUDIO_DB_PORT: "1433"
+      CATALOG_STUDIO_DB_USER: "sa"
+      CATALOG_STUDIO_DB_PASSWORD: "${MSSQL_SA_PASSWORD:-Scratch2026!Pw}"
+      CATALOG_STUDIO_ATTACH_DIR: "/var/opt/mssql/attach"
+      CATALOG_STUDIO_METADATA_FILE: "/data/catalog_metadata.json"
+      CATALOG_STUDIO_DEBUG: "0"
+    volumes:
+      - attach-data:/var/opt/mssql/attach
+      - uploads:/app/catalog_studio/uploads
+      - exports:/app/catalog_studio/exports
+      - snapshots:/app/catalog_studio/snapshots
+      - metadata:/data
+    ports:
+      - "5050:5050"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  mssql-data:
+  attach-data:
+  uploads:
+  exports:
+  snapshots:
+  metadata:

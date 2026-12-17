@@ -197,6 +197,15 @@ def test_restore_plan_documents_the_manual_restore(monkeypatch, tmp_path):
     assert plan["statements"][2].endswith("SET MULTI_USER;")
 
 
+def test_restore_plan_in_local_mode_uses_a_plain_copy(monkeypatch, tmp_path):
+    monkeypatch.setattr(snapshots.config, "SNAPSHOT_DIR", str(tmp_path))
+    _write_snapshot(tmp_path, "DB", "DB_20261101T000000Z_run.bak")
+    monkeypatch.setattr(snapshots.config, "LOCAL_SQL", True)
+    plan = snapshots.restore_plan("DB", "DB_20261101T000000Z_run.bak")
+    assert plan["docker_command"] == f"cp {plan['host_path']} {plan['container_path']}"
+    assert "docker cp" not in plan["docker_command"]
+
+
 def test_restore_plan_rejects_unknown_and_invalid_names(monkeypatch, tmp_path):
     monkeypatch.setattr(snapshots.config, "SNAPSHOT_DIR", str(tmp_path))
     _write_snapshot(tmp_path, "DB", "DB_20261101T000000Z_run.bak")

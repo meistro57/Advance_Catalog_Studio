@@ -200,11 +200,15 @@ def restore_plan(database: str, filename: str, container_dir: str = RESTORE_DIR)
         raise ValueError("Unknown snapshot.")
     backup, _ = _host_paths(database, name)
     container_path = f"{container_dir.rstrip('/')}/{name}"
+    if docker_ops.local_mode():
+        copy_command = f"cp {backup} {container_path}"
+    else:
+        copy_command = f"docker cp {backup} {config.CONTAINER_NAME}:{container_path}"
     return {
         "filename": name,
         "host_path": backup,
         "container_path": container_path,
-        "docker_command": f"docker cp {backup} {config.CONTAINER_NAME}:{container_path}",
+        "docker_command": copy_command,
         "statements": [
             f"ALTER DATABASE [{database}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;",
             f"RESTORE DATABASE [{database}] FROM DISK = N'{container_path}' WITH REPLACE;",

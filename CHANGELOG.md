@@ -3,6 +3,11 @@
 All notable changes to **Advance Steel Catalog Studio** are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`); the canonical version string lives in [`VERSION`](VERSION) and is exposed in the application via `config.APP_VERSION`.
 
+## [Unreleased]
+
+### Added
+- **Self-contained Docker stack**: `Dockerfile`, `docker-compose.yml` and `.dockerignore` run the app alongside its own SQL Server 2019 on a private network; SQL Server's port is not published to the host and the app gets no Docker socket, disabling external database use. `CATALOG_STUDIO_LOCAL_SQL=1` switches `utils/docker_ops.py` to direct shared-volume file operations and a TCP reachability check, while host installs keep the existing Docker-CLI mode. Database connection settings and runtime paths are environment-overridable in `config.py`, and dashboard messages plus the snapshot restore plan adapt to local mode.
+
 ## [0.7.2] - 2026-11-19
 
 ### Fixed

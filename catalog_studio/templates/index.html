@@ -5,8 +5,12 @@
 
 {% if not container_up %}
 <div class="alert alert-warning">
+    {% if local_sql %}
+    SQL Server isn't reachable. Check that the bundled database service is running, then refresh.
+    {% else %}
     Scratch SQL Server container isn't running. Start it, then refresh:
     <code>docker start hilti-scratch-sql</code>
+    {% endif %}
 </div>
 {% endif %}
 

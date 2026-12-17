@@ -35,6 +35,16 @@ transaction after taking a pre-change snapshot.
 
 - Python 3.12 venv already exists at repo root (`venv/`); deps are
   `catalog_studio/requirements.txt` (only `Flask` and `pymssql`).
+- Self-contained stack: `Dockerfile` + `docker-compose.yml` run the app and
+  SQL Server 2019 together (`docker compose up -d --build`, app on port 5050).
+  SQL Server's port 1433 is not published to the host and the app container
+  gets no Docker socket, so the stack cannot use an external database.
+  `CATALOG_STUDIO_LOCAL_SQL=1` (set in the compose file) switches
+  `docker_ops` to direct shared-volume file operations and a TCP reachability
+  check on `DB_CONFIG`; the default Docker-CLI mode for host installs is
+  unchanged. Connection settings (server/port/user/password), attach dir,
+  upload/export/snapshot dirs and metadata path are env-overridable in
+  `config.py`.
 - Dev-only test dependency (`pytest`) is in `requirements-dev.txt`; run the
   suite with `venv/bin/python -m pytest tests/`. All tests are unit/route tests
   (bolt-set view model and profile drawing, drawing-style label parsing,
@@ -43,7 +53,8 @@ transaction after taking a pre-change snapshot.
   model and clone plan, staging cleanup, connection timeouts, the diameter
   clone's replace-before-insert order, find & replace's single transaction and
   legacy-type casts, detach/backup connection recovery, the SQL file-version
-  guard, the docker commands that stage files into the container, the DXF
+  guard, the docker commands and local-mode file operations that stage files
+  into the runtime, the DXF
   hand-edit diff (parser, classification, diff, intent, scale and style
   matching), the light/dark theme hooks and shared design layer, and the inline
   SVG icon set / offline asset rule) — no database needed. The clone and
@@ -71,10 +82,12 @@ transaction after taking a pre-change snapshot.
   AS refuses the import ("Source database is older than Release 5.1!").
   `db.require_as_compatible()` checks the server and the file before every
   attach and new-database create; never bypass it.
-- A Docker container named `hilti-scratch-sql` on `127.0.0.1:1433` must exist
-  and be running (`docker start hilti-scratch-sql`; it is configured with
-  `--restart unless-stopped`). SQL Server `sa` password is hardcoded in
-  `catalog_studio/config.py` (`Scratch2026!Pw`) and duplicated in every
+- In the host-install path, a Docker container named `hilti-scratch-sql` on
+  `127.0.0.1:1433` must exist and be running (`docker start hilti-scratch-sql`;
+  it is configured with `--restart unless-stopped`). The self-contained compose
+  stack provides its own internal `db` service instead. SQL Server `sa`
+  password defaults to `Scratch2026!Pw` in `catalog_studio/config.py`
+  (`CATALOG_STUDIO_DB_PASSWORD` overrides it) and is duplicated in every
   root-level CLI script.
 - The container image is part of the setup, not an implementation detail: a
   container created from `2022-latest` cannot attach anything any more (the
@@ -104,17 +117,22 @@ transaction after taking a pre-change snapshot.
 - `catalog_studio/app.py` — all Flask routes; entry point.
 - `catalog_studio/config.py` — paths, SQL connection, container name, AS version
   (2026 only; `SUPPORTED_AS_VERSIONS = {2026}`), plus `DB_LOGIN_TIMEOUT` (5 s).
+  DB settings, runtime dirs and `CATALOG_STUDIO_LOCAL_SQL` are read from the
+  environment with the host defaults preserved.
 - `catalog_studio/utils/db.py` — every SQL Server operation, generic table
   browsing/editing, find & replace, and the diameter clone engine. All
   pymssql connections go through `_open_connection()` so a stopped container
   fails in seconds instead of pymssql's 60 s default; never add a raw
   `pymssql.connect` elsewhere. The dashboard checks the container first and
   skips the database query when it is down.
-- `catalog_studio/utils/docker_ops.py` — shells out to `docker cp`/`exec`/
-  `inspect` to move files in/out of the container. Files copied into
-  `/var/opt/mssql/attach` are chowned to `mssql` **by owner only**: the
-  SQL Server 2019 image (the one `SCRATCH_SQL_IMAGE` documents) runs that user
-  with gid 0 and has no `mssql` group, so `chown mssql:mssql` fails there.
+- `catalog_studio/utils/docker_ops.py` — moves files in/out of the SQL Server
+  runtime. Default mode shells out to `docker cp`/`exec`/`inspect`; local mode
+  (`config.LOCAL_SQL`) copies directly in the shared attach directory, chowns
+  to `MSSQL_UID`/`MSSQL_GID` (default 10001/0), and probes SQL Server with a
+  TCP connect. Files copied into `/var/opt/mssql/attach` are chowned by owner
+  only: the SQL Server 2019 image (the one `SCRATCH_SQL_IMAGE` documents) runs
+  the mssql user with gid 0, uid 10001, and no `mssql` group, so
+  `chown mssql:mssql` fails there.
 - `catalog_studio/utils/metadata.py` — per-database `catalog_type`, `library` and
   `as_version`, stored in a local JSON sidecar
   (`catalog_studio/catalog_metadata.json`), deliberately **not** written into
