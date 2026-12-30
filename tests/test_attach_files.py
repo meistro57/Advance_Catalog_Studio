@@ -43,6 +43,7 @@ def _stub(monkeypatch, attached_names):
     monkeypatch.setattr(app_module.db, "attach_database",
                         lambda name, mdf, ldf: attached_names.append((name, mdf, ldf)))
     monkeypatch.setattr(app_module.db, "guess_catalog_type", lambda name: "drawing style")
+    monkeypatch.setattr(app_module.db, "list_databases", lambda: [])
     monkeypatch.setattr(app_module.metadata, "library_kind", lambda name: "")
     monkeypatch.setattr(app_module.metadata, "set_meta", lambda *a, **k: None)
     return copies

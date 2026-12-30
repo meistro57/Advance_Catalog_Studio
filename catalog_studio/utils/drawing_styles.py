@@ -31,7 +31,7 @@ Advance Steel 2026 exports.
 import re
 from fractions import Fraction
 
-from utils import dim_explain
+from utils import dim_explain, sqlident
 
 # ---------------------------------------------------------------------------
 # Pure helpers (unit-tested, no database)
@@ -251,6 +251,11 @@ def parse_relations(rows, present_tables):
         display = _clean_col(r.get("ReferToDisplayedColumn")) or bind
         if not table or not col or not target or (table, col) in IGNORED_RELATIONS:
             continue
+        # InfoTableRelations is data from the attached catalog: never let an
+        # unsafe identifier from it reach SQL generation.
+        if not all(sqlident.valid_identifier(part)
+                   for part in (table, col, target, bind, display) if part is not None):
+            continue
         rels[(table, col)] = {
             "table": target, "bind": bind, "display": display,
             "external_db": ext_db,
@@ -259,6 +264,9 @@ def parse_relations(rows, present_tables):
         }
     for (table, col), (target, bind, display) in SUPPLEMENTARY_RELATIONS.items():
         if table not in present:
+            continue
+        if not all(sqlident.valid_identifier(part)
+                   for part in (table, col, target, bind, display)):
             continue
         rels[(table, col)] = {
             "table": target, "bind": bind, "display": display, "external_db": None,
@@ -593,14 +601,20 @@ def relation_options(database, rel):
     if not rel or not rel.get("local"):
         return []
     db = _db()
-    cols = {c["COLUMN_NAME"] for c in db.get_columns(database, rel["table"])}
-    bind = rel["bind"]
-    display = rel["display"] if rel["display"] in cols else bind
+    table = sqlident.validate_identifier(rel["table"])
+    bind = sqlident.validate_identifier(rel["bind"])
+    requested_display = sqlident.validate_identifier(rel["display"] or bind)
+    cols = {c["COLUMN_NAME"] for c in db.get_columns(database, table)}
+    display = requested_display if requested_display in cols else bind
     if bind not in cols:
         return []
+    quoted_bind = sqlident.quote_identifier(bind)
+    quoted_display = sqlident.quote_identifier(display)
+    quoted_table = sqlident.quote_identifier(table)
     rows = _rows(
         database,
-        f"SELECT DISTINCT [{bind}] AS v, [{display}] AS l FROM [{rel['table']}] ORDER BY [{display}]",
+        f"SELECT DISTINCT {quoted_bind} AS v, {quoted_display} AS l "
+        f"FROM {quoted_table} ORDER BY {quoted_display}",
     )
     return [(r["v"], f"{r['l']}" if display == bind else f"{r['l']}  ·  #{r['v']}") for r in rows]
 
@@ -620,7 +634,10 @@ def _by_key(rows, key="Key"):
 
 def _label_map(database, table, display="RunName"):
     try:
-        return {r["Key"]: r[display] for r in _rows(database, f"SELECT [Key], [{display}] FROM [{table}]")}
+        quoted_table = sqlident.quote_identifier(table)
+        quoted_display = sqlident.quote_identifier(display)
+        return {r["Key"]: r[display] for r in _rows(
+            database, f"SELECT [Key], {quoted_display} FROM {quoted_table}")}
     except Exception:
         return {}
 
@@ -769,8 +786,10 @@ def style_tree(database):
     for t in ("DetAnnotationType", "DetObjAnnotationStrategy", "DetObjAppearance",
               "DetObjQualifierSet", "DetHatchSettings", "Linetypes", "DetArrangerStrategy"):
         if t in tables:
-            order = "[Key]"
-            libraries[t] = [tokrow(t, r) for r in _rows(database, f"SELECT * FROM [{t}] ORDER BY {order}")]
+            order = sqlident.quote_identifier("Key")
+            quoted_t = sqlident.quote_identifier(t)
+            libraries[t] = [tokrow(t, r) for r in _rows(
+                database, f"SELECT * FROM {quoted_t} ORDER BY {order}")]
     for entry in libraries.get("DetAnnotationType", []):
         entry["preview"] = parse_label_format(entry["row"].get("Content"))
 
@@ -1008,8 +1027,9 @@ def insert_repr_item_after(database, map_key, order):
         new = dict(src)
         new["Order"] = order + 1
         cols = list(new.keys())
+        col_sql = ", ".join(sqlident.quote_identifier(c) for c in cols)
         cur.execute(
-            f"INSERT INTO DetObjReprMapItems ({', '.join(f'[{c}]' for c in cols)}) "
+            f"INSERT INTO DetObjReprMapItems ({col_sql}) "
             f"VALUES ({', '.join(['%s'] * len(cols))})",
             [new[c] for c in cols],
         )
@@ -1034,14 +1054,21 @@ def integrity_report(database, relations=None):
         cols = {c["COLUMN_NAME"] for c in db.get_columns(database, t)}
         if col not in cols:
             continue
-        col_vals[(t, col)] = {r["v"] for r in _rows(database, f"SELECT DISTINCT [{col}] AS v FROM [{t}]")}
+        quoted_col = sqlident.quote_identifier(col)
+        quoted_t = sqlident.quote_identifier(t)
+        col_vals[(t, col)] = {r["v"] for r in _rows(
+            database, f"SELECT DISTINCT {quoted_col} AS v FROM {quoted_t}")}
         tk = (rel["table"], rel["bind"])
         if tk not in tgt_keys:
             tcols = {c["COLUMN_NAME"] for c in db.get_columns(database, rel["table"])}
-            tgt_keys[tk] = (
-                {r["v"] for r in _rows(database, f"SELECT DISTINCT [{rel['bind']}] AS v FROM [{rel['table']}]")}
-                if rel["bind"] in tcols else set()
-            )
+            if rel["bind"] in tcols:
+                quoted_bind = sqlident.quote_identifier(rel["bind"])
+                quoted_target = sqlident.quote_identifier(rel["table"])
+                tgt_keys[tk] = {r["v"] for r in _rows(
+                    database,
+                    f"SELECT DISTINCT {quoted_bind} AS v FROM {quoted_target}")}
+            else:
+                tgt_keys[tk] = set()
     problems = find_dangling(relations, col_vals, tgt_keys)
 
     notes = []
@@ -1082,10 +1109,11 @@ def preview_deep_copy_rename(database, replacement_prefix="", include_tables=Non
         if not pk_cols or not all(c in cols for c in pk_cols):
             continue
         select_cols = list(dict.fromkeys(list(pk_cols) + ["RunName"]))
-        col_sql = ", ".join(f"[{c}]" for c in select_cols)
-        order_sql = ", ".join(f"[{c}]" for c in pk_cols)
+        col_sql = ", ".join(sqlident.quote_identifier(c) for c in select_cols)
+        order_sql = ", ".join(sqlident.quote_identifier(c) for c in pk_cols)
+        quoted_table = sqlident.quote_identifier(table)
         rows_by_table[table] = _rows(
-            database, f"SELECT {col_sql} FROM [{table}] ORDER BY {order_sql}"
+            database, f"SELECT {col_sql} FROM {quoted_table} ORDER BY {order_sql}"
         )
         pk_by_table[table] = pk_cols
 
@@ -1119,8 +1147,11 @@ def apply_deep_copy_rename(database, replacement_prefix="", include_tables=None)
         for tbl in plan["tables"]:
             table = tbl["table"]
             pk_cols = tbl["pk_cols"]
-            where_sql = " AND ".join(f"[{c}] = %s" for c in pk_cols)
-            sql = f"UPDATE [{table}] SET [RunName] = %s WHERE {where_sql}"
+            where_sql = " AND ".join(
+                f"{sqlident.quote_identifier(c)} = %s" for c in pk_cols)
+            quoted_table = sqlident.quote_identifier(table)
+            quoted_runname = sqlident.quote_identifier("RunName")
+            sql = f"UPDATE {quoted_table} SET {quoted_runname} = %s WHERE {where_sql}"
             for item in tbl["rows"]:
                 params = [item["new_name"]] + [item["pk"][c] for c in pk_cols]
                 cur.execute(sql, params)

@@ -119,6 +119,9 @@ transaction after taking a pre-change snapshot.
   (2026 only; `SUPPORTED_AS_VERSIONS = {2026}`), plus `DB_LOGIN_TIMEOUT` (5 s).
   DB settings, runtime dirs and `CATALOG_STUDIO_LOCAL_SQL` are read from the
   environment with the host defaults preserved.
+- `catalog_studio/utils/sqlident.py` — shared SQL Server identifier validation
+  and bracket quoting (strict database names vs catalog table/column names
+  with spaces); `db.py`, `drawing_styles.py` and `snapshots.py` use it.
 - `catalog_studio/utils/db.py` — every SQL Server operation, generic table
   browsing/editing, find & replace, and the diameter clone engine. All
   pymssql connections go through `_open_connection()` so a stopped container
@@ -146,9 +149,10 @@ transaction after taking a pre-change snapshot.
   `app._blocked_write()` refuse every write when the sidecar is missing,
   unreadable/malformed or lacks the database entry, or when the library flag is
   set (delivered libraries are read-only). Detach/export and all reads stay
-  allowed. The attach route preflights metadata before copying/attaching and
-  detaches the new SQL database if metadata persistence fails afterwards; a
-  failed rollback leaves an explicit in-process write block.
+  allowed. The attach route preflights metadata before copying/attaching,
+  refuses reuse of an already-attached database name without touching existing
+  metadata, and detaches the new SQL database if metadata persistence fails
+  afterwards; a failed rollback leaves an explicit in-process write block.
 - `catalog_studio/utils/staging.py` — pairs `.mdf` with `_log.ldf` in uploads/,
   suggests DB names from filenames, lists exports/, and provides
   `resolve_staged_pair()` for the attach route (issue #26): the browser's
@@ -633,12 +637,19 @@ dimension logic of its own.
   `db.ensure_windows_file_paths()` first; `get_physical_files()` returns the
   Linux form for `docker cp`.
 
-- Values are always parameterized (`%s`); identifiers (table/column/db names)
-  are interpolated inside brackets `[...]` and must only ever come from trusted
-  sources (validated form input, or names read back from
-  `INFORMATION_SCHEMA`/`sys.*`). `db.valid_identifier` (letters/digits/
-  underscores) is enforced for DB names; table/column names from URLs are
-  checked against `db.list_tables` before use. Keep this discipline in new SQL.
+- Values are always parameterized (`%s`); identifiers (database/schema/table/
+  column names) go through `utils/sqlident.py`: `validate_database_name` keeps
+  the strict letters/digits/underscores policy for database names, while
+  `validate_identifier` / `quote_identifier` allow legitimate Advance Steel
+  table/column names with spaces and parentheses (e.g. `Number of Points`,
+  `Diameter1 (mm)`) and reject separators, quotes, brackets, control chars and
+  overlong names before any SQL is executed. `quote_qualified_identifier` is
+  available for schema-qualified names. Table/column names from URLs or
+  metadata are also checked for existence/scope (`list_tables`, `get_columns`,
+  drawing-style relation validation); names read back from
+  `INFORMATION_SCHEMA`/`sys.*` are still validated before interpolation. Keep
+  this discipline in new SQL; `db.valid_identifier` remains the strict
+  database-name alias.
 - `db.duplicate_row` handles identity PKs and computes `MAX(pk)+1` otherwise.
 - Row CRUD is disabled for tables where `db.guess_primary_key` finds neither a
   real PK nor a column named `ID`.

@@ -349,3 +349,9 @@ catalog file, operation, expected vs observed, screenshot/log, verdict.
   empty library flags; reused names clear stale entries before attach/create;
   missing/corrupt/incomplete metadata blocks writes; post-SQL attach metadata
   failures roll back the attachment or record an explicit write block (618 tests).
+- [x] Centralized SQL identifier validation and quoting (issue #28): shared
+  `utils/sqlident.py` policy (strict database names, catalog table/column names
+  with spaces preserved), quote/validate helpers audited across `db.py`,
+  `drawing_styles.py` and `snapshots.py` including metadata-derived relations
+  and find & replace columns; unsafe inputs rejected before SQL execution;
+  attach/create refuse already-attached names without touching metadata (673 tests).

@@ -737,7 +737,7 @@ These are planned features, not claims about the current release. Development wi
 - Never point the tool at your live Advance Steel installation databases.
 - Always retain the untouched source `.mdf` / `.ldf` pair.
 - Test exported catalogs before rolling them into a working environment.
-- SQL identifiers are handled separately from values; future catalog schemas still require validation.
+- SQL identifiers are handled separately from values through the shared `utils/sqlident.py` policy: database names stay strict (letters, digits, underscores), while catalog table/column identifiers may contain Advance Steel spaces and parentheses (such as `Number of Points` or `Diameter1 (mm)`) and are validated and bracket-quoted before execution. Metadata-derived names from attached catalogs are validated too.
 - Only Advance Steel 2026 has been tested so far.
 - Drawing-style round trips (edit → export → Drawing Style Manager import) have been verified at the SQL level only; test imports on a copy of your style library first.
 - The Flask development server has no authentication or multi-user protections. Destructive cleanup actions require a CSRF token and are limited to files inside the runtime `catalog_studio/uploads/` staging area (removal moves files to `uploads/.trash`; attached databases, container files, exports, and the `samples/` examples are never touched).

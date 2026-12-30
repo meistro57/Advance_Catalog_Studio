@@ -218,6 +218,7 @@ def _stub_attach(monkeypatch, tmp_path, meta_path):
         lambda name: calls["detached"].append(name),
     )
     monkeypatch.setattr(app_module.db, "guess_catalog_type", lambda name: "bolt")
+    monkeypatch.setattr(app_module.db, "list_databases", lambda: [])
     app.config["TESTING"] = True
     client, token = _csrf_client()
     return client, token, uploads, calls
@@ -339,6 +340,7 @@ def test_create_reused_name_clears_stale_library(monkeypatch, tmp_path):
     import app as app_module
     monkeypatch.setattr(app_module.db, "create_empty_database", lambda name: None)
     monkeypatch.setattr(app_module.db, "run_script", lambda name, script: None)
+    monkeypatch.setattr(app_module.db, "list_databases", lambda: [])
     client, token = _csrf_client()
     resp = client.post("/create", data={
         "csrf_token": token, "db_name": "Reuse", "catalog_type": "bolt",

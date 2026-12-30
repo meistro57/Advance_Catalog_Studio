@@ -86,6 +86,7 @@ def test_attach_records_library_provenance(monkeypatch, tmp_path):
     monkeypatch.setattr("config.METADATA_FILE", str(tmp_path / "catalog_metadata.json"))
     stored = {}
     monkeypatch.setattr("utils.db.attach_database", lambda *a, **k: None)
+    monkeypatch.setattr("utils.db.list_databases", lambda: [])
     monkeypatch.setattr("utils.db.guess_catalog_type", lambda database: "drawing style")
     monkeypatch.setattr("utils.docker_ops.copy_into_container", lambda *a, **k: None)
     monkeypatch.setattr("utils.metadata.set_meta",

@@ -197,6 +197,17 @@ def block_reason(database: str):
     )
 
 
+def check_writable():
+    """Prove the sidecar can be read and atomically rewritten before side effects.
+
+    Does not remove any entry; a missing sidecar is initialized empty and a
+    corrupt/unwritable one raises MetadataError.
+    """
+    with _lock:
+        data = _load_for_write()
+        _save(data)
+
+
 def prepare_database(database: str):
     """Clear any previous entry for a name that is about to be (re)created.
 

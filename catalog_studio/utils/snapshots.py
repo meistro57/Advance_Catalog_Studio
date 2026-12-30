@@ -18,7 +18,7 @@ import os
 import re
 
 import config
-from utils import db, docker_ops
+from utils import db, docker_ops, sqlident
 
 CONTAINER_BACKUP_DIR = config.CONTAINER_ATTACH_PATH
 REASON_LIMIT = 40
@@ -210,8 +210,8 @@ def restore_plan(database: str, filename: str, container_dir: str = RESTORE_DIR)
         "container_path": container_path,
         "docker_command": copy_command,
         "statements": [
-            f"ALTER DATABASE [{database}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;",
-            f"RESTORE DATABASE [{database}] FROM DISK = N'{container_path}' WITH REPLACE;",
-            f"ALTER DATABASE [{database}] SET MULTI_USER;",
+            f"ALTER DATABASE {sqlident.quote_database_name(database)} SET SINGLE_USER WITH ROLLBACK IMMEDIATE;",
+            f"RESTORE DATABASE {sqlident.quote_database_name(database)} FROM DISK = N'{container_path}' WITH REPLACE;",
+            f"ALTER DATABASE {sqlident.quote_database_name(database)} SET MULTI_USER;",
         ],
     }

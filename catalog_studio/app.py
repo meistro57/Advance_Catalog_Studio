@@ -355,6 +355,13 @@ def upload():
     return redirect(url_for("index"))
 
 
+def _database_already_attached(db_name):
+    return any(
+        str(name).casefold() == db_name.casefold()
+        for name in db.list_databases()
+    )
+
+
 @app.route("/attach", methods=["POST"])
 def attach():
     base = request.form.get("base", "")
@@ -373,9 +380,13 @@ def attach():
                 f"'{db_name}' isn't a valid database name — letters, numbers, "
                 f"and underscores only (no spaces or hyphens)."
             )
-        # Clear any stale metadata for a reused name and prove the sidecar is
-        # writable before touching the container or SQL Server.
-        metadata.prepare_database(db_name)
+        if _database_already_attached(db_name):
+            raise RuntimeError(f"Database '{db_name}' is already attached.")
+        # Prove the sidecar is readable/writable before touching the container
+        # or SQL Server; existing metadata is only cleared after SQL attach
+        # succeeds, so a failed attach cannot erode an existing database's
+        # library guard.
+        metadata.check_writable()
         # Copy into the container under the DATABASE name, never the uploaded
         # file name: attaching the same upload twice under two names used to
         # point both databases at one physical mdf, which SQL Server then refuses
@@ -387,6 +398,7 @@ def attach():
         docker_ops.copy_into_container(pair["ldf_path"], container_ldf)
         db.attach_database(db_name, container_mdf, container_ldf)
         attached = True
+        metadata.prepare_database(db_name)
         catalog_type = db.guess_catalog_type(db_name)
         library = metadata.library_kind(pair["mdf"]) or None
         metadata.set_meta(db_name, catalog_type=catalog_type, as_version=as_version,
@@ -445,10 +457,13 @@ def create_catalog():
     template = CATALOG_TEMPLATES[catalog_type]
 
     try:
-        metadata.prepare_database(db_name)
+        if _database_already_attached(db_name):
+            raise RuntimeError(f"Database '{db_name}' is already attached.")
+        metadata.check_writable()
         db.create_empty_database(db_name)
         db.run_script(db_name, template["tables"])
         db.run_script(db_name, template["seed"])
+        metadata.prepare_database(db_name)
         metadata.set_meta(db_name, catalog_type=catalog_type, as_version=as_version,
                           library=None)
         _clear_database_unsafe(db_name)

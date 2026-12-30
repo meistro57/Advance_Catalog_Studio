@@ -11,17 +11,34 @@ import pymssql
 from config import (DB_CONFIG, DB_LOGIN_TIMEOUT, CONTAINER_ATTACH_PATH,
                     AS_SQL_FILE_VERSION, AS_SQL_SERVER_LABEL, SCRATCH_SQL_IMAGE,
                     SQL_FILE_VERSIONS)
+from utils import sqlident
 
 VALID_IDENTIFIER = re.compile(r"^[A-Za-z0-9_]+$")
 
+# Backwards-compatible strict database-name check plus central helpers.
+valid_identifier = sqlident.valid_database_name
+validate_database_name = sqlident.validate_database_name
+validate_identifier = sqlident.validate_identifier
+quote_identifier = sqlident.quote_identifier
+quote_database_name = sqlident.quote_database_name
+quote_qualified_identifier = sqlident.quote_qualified_identifier
 
-def valid_identifier(name: str) -> bool:
-    return bool(VALID_IDENTIFIER.match(name or ""))
+
+def _require_identifier(name):
+    sqlident.validate_identifier(name)
+    return sqlident.quote_identifier(name)
+
+
+def _require_database(database):
+    sqlident.validate_database_name(database)
+    return database
 
 
 def _open_connection(database=None, autocommit=True):
     """Every pymssql connection goes through here so a stopped container
     fails in DB_LOGIN_TIMEOUT seconds instead of pymssql's 60s default."""
+    if database is not None:
+        _require_database(database)
     return pymssql.connect(
         server=DB_CONFIG["server"],
         port=DB_CONFIG["port"],
@@ -191,7 +208,7 @@ def ensure_windows_file_paths(db_name: str) -> list:
             target = container_windows_path(r["physical_name"])
             if "'" in target or "'" in r["name"]:
                 raise ValueError("Unsafe file name.")
-            cur.execute(f"ALTER DATABASE [{db_name}] MODIFY FILE "
+            cur.execute(f"ALTER DATABASE {quote_database_name(db_name)} MODIFY FILE "
                         f"(NAME = N'{r['name']}', FILENAME = N'{target}')")
             changed.append(r["name"])
     finally:
@@ -203,14 +220,15 @@ def ensure_windows_file_paths(db_name: str) -> list:
 
 
 def attach_database(db_name: str, mdf_filename: str, ldf_filename: str):
-    if not valid_identifier(db_name):
-        raise ValueError("Database name must be letters, numbers, underscores only.")
+    sqlident.validate_database_name(db_name)
+    if mdf_filename != f"{db_name}.mdf" or ldf_filename != f"{db_name}_log.ldf":
+        raise ValueError("Container catalog filenames must match the database name.")
     mdf_path = f"{CONTAINER_ATTACH_PATH}/{mdf_filename}"
     ldf_path = f"{CONTAINER_ATTACH_PATH}/{ldf_filename}"
     require_as_compatible(mdf_path)
     conn, cur = connect()
     cur.execute(f"""
-        CREATE DATABASE [{db_name}] ON
+        CREATE DATABASE {quote_database_name(db_name)} ON
         (FILENAME = N'{container_windows_path(mdf_path)}'),
         (FILENAME = N'{container_windows_path(ldf_path)}')
         FOR ATTACH;
@@ -219,16 +237,15 @@ def attach_database(db_name: str, mdf_filename: str, ldf_filename: str):
 
 
 def detach_database(db_name: str):
-    if not valid_identifier(db_name):
-        raise ValueError("Invalid database name.")
+    sqlident.validate_database_name(db_name)
     conn, cur = connect()
     try:
-        cur.execute(f"ALTER DATABASE [{db_name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;")
+        cur.execute(f"ALTER DATABASE {quote_database_name(db_name)} SET SINGLE_USER WITH ROLLBACK IMMEDIATE;")
         cur.execute(f"EXEC sp_detach_db N'{db_name}';")
     except Exception:
         # A failed detach must not leave the database single-user.
         try:
-            cur.execute(f"ALTER DATABASE [{db_name}] SET MULTI_USER;")
+            cur.execute(f"ALTER DATABASE {quote_database_name(db_name)} SET MULTI_USER;")
         except Exception:
             pass
         raise
@@ -246,20 +263,20 @@ def offline_database(db_name: str):
     normal path brings it back online; if the body raises (a failed copy) the
     database is still brought back online rather than left unavailable.
     """
-    if not valid_identifier(db_name):
-        raise ValueError("Invalid database name.")
+    sqlident.validate_database_name(db_name)
     conn, cur = connect()
     try:
-        cur.execute(f"ALTER DATABASE [{db_name}] SET OFFLINE WITH ROLLBACK IMMEDIATE;")
+        cur.execute(f"ALTER DATABASE {quote_database_name(db_name)} SET OFFLINE WITH ROLLBACK IMMEDIATE;")
         try:
             yield
         finally:
-            cur.execute(f"ALTER DATABASE [{db_name}] SET ONLINE;")
+            cur.execute(f"ALTER DATABASE {quote_database_name(db_name)} SET ONLINE;")
     finally:
         conn.close()
 
 
 def list_tables(database: str):
+    _require_database(database)
     conn, cur = connect(database)
     cur.execute("""
         SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES
@@ -272,6 +289,8 @@ def list_tables(database: str):
 
 
 def get_columns(database: str, table: str):
+    _require_database(database)
+    _require_identifier(table)
     conn, cur = connect(database)
     cur.execute("""
         SELECT COLUMN_NAME, DATA_TYPE
@@ -285,16 +304,20 @@ def get_columns(database: str, table: str):
 
 
 def get_row_count(database: str, table: str) -> int:
+    _require_database(database)
+    quoted_table = _require_identifier(table)
     conn, cur = connect(database)
-    cur.execute(f"SELECT COUNT(*) AS cnt FROM [{table}]")
+    cur.execute(f"SELECT COUNT(*) AS cnt FROM {quoted_table}")
     count = cur.fetchone()["cnt"]
     conn.close()
     return count
 
 
 def get_rows(database: str, table: str, limit: int = 1000):
+    _require_database(database)
+    quoted_table = _require_identifier(table)
     conn, cur = connect(database)
-    cur.execute(f"SELECT TOP {int(limit)} * FROM [{table}]")
+    cur.execute(f"SELECT TOP {int(limit)} * FROM {quoted_table}")
     rows = cur.fetchall()
     conn.close()
     return rows
@@ -302,15 +325,20 @@ def get_rows(database: str, table: str, limit: int = 1000):
 
 def get_rows_filtered(database: str, table: str, filter_col: str, filter_op: str, filter_val: str, limit: int = 1000):
     """Filter a table by one of its own columns."""
+    _require_database(database)
+    quoted_table = _require_identifier(table)
+    quoted_col = _require_identifier(filter_col)
+    if filter_op not in ("=", "contains"):
+        raise ValueError(f"Unsupported filter operator: {filter_op!r}")
     conn, cur = connect(database)
     if filter_op == "contains":
         cur.execute(
-            f"SELECT TOP {int(limit)} * FROM [{table}] WHERE [{filter_col}] LIKE %s",
+            f"SELECT TOP {int(limit)} * FROM {quoted_table} WHERE {quoted_col} LIKE %s",
             (_like_pattern(filter_val),),
         )
     else:
         cur.execute(
-            f"SELECT TOP {int(limit)} * FROM [{table}] WHERE [{filter_col}] = %s",
+            f"SELECT TOP {int(limit)} * FROM {quoted_table} WHERE {quoted_col} = %s",
             (filter_val,),
         )
     rows = cur.fetchall()
@@ -322,12 +350,18 @@ def get_rows_joined_filter(database: str, table: str, join_table: str, local_col
                            foreign_col: str, join_column: str, join_value: str, limit: int = 1000):
     """Filter a table by a column on a RELATED table (e.g. AnchorsDefinition
     filtered by AnchorsName.Diameter, joined via AnchorID -> ID)."""
+    _require_database(database)
+    quoted_table = _require_identifier(table)
+    quoted_join = _require_identifier(join_table)
+    quoted_local = _require_identifier(local_col)
+    quoted_foreign = _require_identifier(foreign_col)
+    quoted_join_col = _require_identifier(join_column)
     conn, cur = connect(database)
     cur.execute(f"""
         SELECT TOP {int(limit)} t.*
-        FROM [{table}] t
-        JOIN [{join_table}] j ON t.[{local_col}] = j.[{foreign_col}]
-        WHERE j.[{join_column}] = %s
+        FROM {quoted_table} t
+        JOIN {quoted_join} j ON t.{quoted_local} = j.{quoted_foreign}
+        WHERE j.{quoted_join_col} = %s
     """, (join_value,))
     rows = cur.fetchall()
     conn.close()
@@ -336,10 +370,13 @@ def get_rows_joined_filter(database: str, table: str, join_table: str, local_col
 
 def get_column_values(database: str, table: str, column: str, limit: int = 200):
     """Distinct non-null values for a column, for populating a filter dropdown."""
+    _require_database(database)
+    quoted_table = _require_identifier(table)
+    quoted_col = _require_identifier(column)
     conn, cur = connect(database)
     cur.execute(
-        f"SELECT DISTINCT TOP {int(limit)} [{column}] AS v FROM [{table}] "
-        f"WHERE [{column}] IS NOT NULL ORDER BY [{column}]"
+        f"SELECT DISTINCT TOP {int(limit)} {quoted_col} AS v FROM {quoted_table} "
+        f"WHERE {quoted_col} IS NOT NULL ORDER BY {quoted_col}"
     )
     values = [r["v"] for r in cur.fetchall()]
     conn.close()
@@ -377,6 +414,8 @@ COMPOSITE_TOKEN_PREFIX = "pk~"
 def get_primary_key_columns(database: str, table: str) -> list:
     """Ordered list of the table's primary-key columns. Falls back to ['ID']
     when there is no declared PK but an ID column exists; [] otherwise."""
+    _require_database(database)
+    _require_identifier(table)
     conn, cur = connect(database)
     cur.execute("""
         SELECT c.name
@@ -406,6 +445,9 @@ def guess_primary_key(database: str, table: str):
 def is_identity_column(database: str, table: str, column: str) -> bool:
     if not column:
         return False
+    _require_database(database)
+    _require_identifier(table)
+    _require_identifier(column)
     conn, cur = connect(database)
     cur.execute("""
         SELECT COUNT(*) AS cnt
@@ -420,6 +462,8 @@ def is_identity_column(database: str, table: str, column: str) -> bool:
 
 def get_identity_columns(database: str, table: str) -> list:
     """Names of the identity columns on a table (empty when it has none)."""
+    _require_database(database)
+    _require_identifier(table)
     conn, cur = connect(database)
     try:
         cur.execute("""
@@ -487,14 +531,16 @@ def parse_row_token(token: str, pk_cols: list) -> dict:
 def _pk_where(pk: dict):
     if not pk:
         raise ValueError("Empty primary key.")
-    clause = " AND ".join(f"[{c}] = %s" for c in pk)
+    clause = " AND ".join(f"{_require_identifier(c)} = %s" for c in pk)
     return clause, list(pk.values())
 
 
 def get_row(database: str, table: str, pk: dict):
+    _require_database(database)
+    quoted_table = _require_identifier(table)
     clause, params = _pk_where(pk)
     conn, cur = connect(database)
-    cur.execute(f"SELECT * FROM [{table}] WHERE {clause}", params)
+    cur.execute(f"SELECT * FROM {quoted_table} WHERE {clause}", params)
     rows = cur.fetchall()
     conn.close()
     return rows[0] if len(rows) == 1 else None
@@ -503,6 +549,8 @@ def get_row(database: str, table: str, pk: dict):
 def _exactly_one(database: str, table: str, sql: str, params: list, action: str) -> int:
     """Run a single-row UPDATE/DELETE inside a transaction and roll back if it
     touches anything other than exactly one row."""
+    _require_database(database)
+    _require_identifier(table)
     conn, cur = connect(database)
     conn.autocommit(False)
     try:
@@ -524,24 +572,28 @@ def _exactly_one(database: str, table: str, sql: str, params: list, action: str)
 
 
 def update_row(database: str, table: str, pk: dict, updates: dict):
+    _require_database(database)
+    quoted_table = _require_identifier(table)
     if not updates:
         return 0
     clause, pk_params = _pk_where(pk)
-    set_clause = ", ".join(f"[{c}] = %s" for c in updates)
+    set_clause = ", ".join(f"{_require_identifier(c)} = %s" for c in updates)
     return _exactly_one(
         database, table,
-        f"UPDATE [{table}] SET {set_clause} WHERE {clause}",
+        f"UPDATE {quoted_table} SET {set_clause} WHERE {clause}",
         list(updates.values()) + pk_params, "Update",
     )
 
 
 def insert_row(database: str, table: str, values: dict):
-    conn, cur = connect(database)
+    _require_database(database)
+    quoted_table = _require_identifier(table)
     cols = list(values.keys())
-    col_list = ", ".join(f"[{c}]" for c in cols)
+    col_list = ", ".join(_require_identifier(c) for c in cols)
     placeholders = ", ".join(["%s"] * len(cols))
+    conn, cur = connect(database)
     cur.execute(
-        f"INSERT INTO [{table}] ({col_list}) VALUES ({placeholders})",
+        f"INSERT INTO {quoted_table} ({col_list}) VALUES ({placeholders})",
         list(values.values()),
     )
     conn.close()
@@ -554,6 +606,10 @@ def duplicate_row(database: str, table: str, pk_cols: list, pk: dict):
     Single int PK -> MAX+1. Composite PK -> the LAST integer key column gets
     MAX+1 scoped to the other key columns (e.g. DetObjReprMapItems keeps Key and
     gets the next Order), so the copy lands in the same parent group."""
+    _require_database(database)
+    quoted_table = _require_identifier(table)
+    for column in pk_cols:
+        _require_identifier(column)
     row = get_row(database, table, pk)
     if not row:
         return None
@@ -575,12 +631,13 @@ def duplicate_row(database: str, table: str, pk_cols: list, pk: dict):
             f"Can't auto-number a copy: no integer column in key ({', '.join(pk_cols)})."
         )
     scope = {c: row[c] for c in pk_cols if c != bump}
+    quoted_bump = _require_identifier(bump)
     conn, cur = connect(database)
     if scope:
         clause, params = _pk_where(scope)
-        cur.execute(f"SELECT MAX([{bump}]) AS m FROM [{table}] WHERE {clause}", params)
+        cur.execute(f"SELECT MAX({quoted_bump}) AS m FROM {quoted_table} WHERE {clause}", params)
     else:
-        cur.execute(f"SELECT MAX([{bump}]) AS m FROM [{table}]")
+        cur.execute(f"SELECT MAX({quoted_bump}) AS m FROM {quoted_table}")
     new_val = (cur.fetchone()["m"] or 0) + 1
     conn.close()
 
@@ -592,8 +649,10 @@ def duplicate_row(database: str, table: str, pk_cols: list, pk: dict):
 
 
 def delete_row(database: str, table: str, pk: dict):
+    _require_database(database)
+    quoted_table = _require_identifier(table)
     clause, params = _pk_where(pk)
-    return _exactly_one(database, table, f"DELETE FROM [{table}] WHERE {clause}", params, "Delete")
+    return _exactly_one(database, table, f"DELETE FROM {quoted_table} WHERE {clause}", params, "Delete")
 
 
 # --------------------------------------------------------------------------
@@ -601,14 +660,13 @@ def delete_row(database: str, table: str, pk: dict):
 # --------------------------------------------------------------------------
 
 def create_empty_database(db_name: str):
-    if not valid_identifier(db_name):
-        raise ValueError("Database name must be letters, numbers, underscores only.")
+    sqlident.validate_database_name(db_name)
     mdf_path = f"{CONTAINER_ATTACH_PATH}/{db_name}.mdf"
     ldf_path = f"{CONTAINER_ATTACH_PATH}/{db_name}_log.ldf"
     require_as_compatible()  # a new database is born in the server's format
     conn, cur = connect()
     cur.execute(f"""
-        CREATE DATABASE [{db_name}] ON
+        CREATE DATABASE {quote_database_name(db_name)} ON
         (NAME = N'{db_name}', FILENAME = N'{container_windows_path(mdf_path)}')
         LOG ON
         (NAME = N'{db_name}_log', FILENAME = N'{container_windows_path(ldf_path)}');
@@ -620,6 +678,7 @@ def get_physical_files(database: str) -> dict:
     """Ask SQL Server directly for a database's real mdf/ldf paths inside the
     container. Never assume the physical filename matches the database name --
     they can diverge (e.g. attached under a different name than the source file)."""
+    _require_database(database)
     conn, cur = connect()
     cur.execute("""
         SELECT mf.type_desc, mf.physical_name
@@ -645,14 +704,13 @@ def backup_database(database: str, container_path: str, label: str = "catalog-st
     Used before batch mutations; the caller copies it out with docker cp.
     Paths are server-generated, the database name is validated.
     """
-    if not valid_identifier(database):
-        raise ValueError("Invalid database name.")
+    sqlident.validate_database_name(database)
     if not container_path or "'" in container_path:
         raise ValueError("Unsafe backup path.")
     conn, cur = connect()
     try:
         cur.execute(
-            f"BACKUP DATABASE [{database}] TO DISK = %s "
+            f"BACKUP DATABASE {quote_database_name(database)} TO DISK = %s "
             f"WITH COPY_ONLY, INIT, NAME = %s, DESCRIPTION = %s",
             (container_path, label[:128], "Catalog Studio pre-change snapshot"),
         )
@@ -662,6 +720,7 @@ def backup_database(database: str, container_path: str, label: str = "catalog-st
 
 def run_script(database: str, statements: list):
     """Run a list of DDL/DML statements against a database, one at a time."""
+    _require_database(database)
     conn, cur = connect(database)
     for stmt in statements:
         cur.execute(stmt)
@@ -714,6 +773,7 @@ def _text_column_details(cur):
 
 def find_text_columns(database: str):
     """Return [(table, column)] for every string-type column in the database."""
+    _require_database(database)
     conn, cur = connect(database)
     try:
         return [(table, column) for table, column, _ in _text_column_details(cur)]
@@ -723,20 +783,23 @@ def find_text_columns(database: str):
 
 def _text_expr(column: str, data_type: str) -> str:
     """Column reference usable by REPLACE()/LIKE, casting legacy text types."""
+    quoted = _require_identifier(column)
     if data_type in ("text", "ntext"):
-        return f"CAST([{column}] AS nvarchar(max))"
-    return f"[{column}]"
+        return f"CAST({quoted} AS nvarchar(max))"
+    return quoted
 
 
 def preview_find_replace(database: str, find_text: str) -> dict:
     """Return {'table.column': match_count} for every text column containing find_text."""
+    _require_database(database)
     results = {}
     pattern = _like_pattern(find_text)
     conn, cur = connect(database)
     try:
         for table, column, data_type in _text_column_details(cur):
+            quoted_table = _require_identifier(table)
             cur.execute(
-                f"SELECT COUNT(*) AS cnt FROM [{table}] "
+                f"SELECT COUNT(*) AS cnt FROM {quoted_table} "
                 f"WHERE {_text_expr(column, data_type)} LIKE %s",
                 (pattern,),
             )
@@ -754,15 +817,18 @@ def apply_find_replace(database: str, find_text: str, replace_text: str) -> dict
     Every update runs on one connection inside a single transaction, so a
     failure part-way through rolls the whole replacement back.
     """
+    _require_database(database)
     results = {}
     pattern = _like_pattern(find_text)
     conn = _open_connection(database=database, autocommit=False)
     cur = conn.cursor(as_dict=True)
     try:
         for table, column, data_type in _text_column_details(cur):
+            quoted_table = _require_identifier(table)
+            quoted_column = _require_identifier(column)
             col_expr = _text_expr(column, data_type)
             cur.execute(
-                f"UPDATE [{table}] SET [{column}] = REPLACE({col_expr}, %s, %s) "
+                f"UPDATE {quoted_table} SET {quoted_column} = REPLACE({col_expr}, %s, %s) "
                 f"WHERE {col_expr} LIKE %s",
                 (find_text, replace_text, pattern),
             )
@@ -900,8 +966,10 @@ def _get_connector_diameters(tables: set, cur, conn) -> list:
     ]:
         if table not in tables:
             continue
+        quoted_column = _require_identifier(column)
+        quoted_table = _require_identifier(table)
         cur.execute(
-            f"SELECT [{column}] AS dia, COUNT(*) AS cnt FROM [{table}] GROUP BY [{column}]"
+            f"SELECT {quoted_column} AS dia, COUNT(*) AS cnt FROM {quoted_table} GROUP BY {quoted_column}"
         )
         for r in cur.fetchall():
             key = r["dia"]
@@ -920,6 +988,7 @@ def _get_connector_diameters(tables: set, cur, conn) -> list:
 
 def get_catalog_diameters(database: str) -> list:
     """Return all diameters present in the database with row counts across related tables."""
+    _require_database(database)
     conn, cur = connect(database)
     tables = set(list_tables(database))
     catalog_type = guess_catalog_type(database)
@@ -952,7 +1021,8 @@ def get_catalog_diameters(database: str) -> list:
         check_tables = [t for t in ["BoltsDistances", "ScrewNew", "SetOfBolts", "SetNutsBolts", "SetBolts", "AnchorsName"] if t in tables]
 
     for t in check_tables:
-        cur.execute(f"SELECT Diameter, COUNT(*) AS cnt FROM [{t}] GROUP BY Diameter")
+        quoted_t = _require_identifier(t)
+        cur.execute(f"SELECT Diameter, COUNT(*) AS cnt FROM {quoted_t} GROUP BY Diameter")
         for r in cur.fetchall():
             d = r["Diameter"]
             if d not in diam_dict:
@@ -991,6 +1061,7 @@ def preview_clone_diameter(
 ) -> dict:
     if abs(target_dia - source_dia) < 0.001:
         raise ValueError("Target diameter must differ from the source diameter.")
+    _require_database(database)
     conn, cur = connect(database)
     tables = set(list_tables(database))
     catalog_type = guess_catalog_type(database)
@@ -1235,6 +1306,7 @@ def apply_clone_diameter(
 ) -> dict:
     if abs(target_dia - source_dia) < 0.001:
         raise ValueError("Target diameter must differ from the source diameter.")
+    _require_database(database)
     conn = _open_connection(database=database, autocommit=False)
     cur = conn.cursor(as_dict=True)
     tables = set(list_tables(database))
@@ -1294,7 +1366,7 @@ def apply_clone_diameter(
                 src_rows = cur.fetchall()
                 if src_rows:
                     cols = list(src_rows[0].keys())
-                    col_str = ", ".join(f"[{c}]" for c in cols)
+                    col_str = ", ".join(_require_identifier(c) for c in cols)
                     placeholders = ", ".join(["%s"] * len(cols))
                     for r in src_rows:
                         r_dict = dict(r)
@@ -1309,7 +1381,7 @@ def apply_clone_diameter(
                 src_rows = cur.fetchall()
                 if src_rows:
                     cols = list(src_rows[0].keys())
-                    col_str = ", ".join(f"[{c}]" for c in cols)
+                    col_str = ", ".join(_require_identifier(c) for c in cols)
                     placeholders = ", ".join(["%s"] * len(cols))
                     for r in src_rows:
                         r_dict = dict(r)
@@ -1328,7 +1400,7 @@ def apply_clone_diameter(
                 src_rows = cur.fetchall()
                 if src_rows:
                     cols = list(src_rows[0].keys())
-                    col_str = ", ".join(f"[{c}]" for c in cols)
+                    col_str = ", ".join(_require_identifier(c) for c in cols)
                     placeholders = ", ".join(["%s"] * len(cols))
                     for r in src_rows:
                         r_dict = dict(r)
@@ -1352,7 +1424,7 @@ def apply_clone_diameter(
                 src_rows = cur.fetchall()
                 if src_rows:
                     cols = list(src_rows[0].keys())
-                    col_str = ", ".join(f"[{c}]" for c in cols)
+                    col_str = ", ".join(_require_identifier(c) for c in cols)
                     placeholders = ", ".join(["%s"] * len(cols))
                     for r in src_rows:
                         r_dict = dict(r)
@@ -1377,7 +1449,7 @@ def apply_clone_diameter(
                 src_rows = cur.fetchall()
                 if src_rows:
                     cols = list(src_rows[0].keys())
-                    col_str = ", ".join(f"[{c}]" for c in cols)
+                    col_str = ", ".join(_require_identifier(c) for c in cols)
                     placeholders = ", ".join(["%s"] * len(cols))
                     for r in src_rows:
                         r_dict = dict(r)
@@ -1432,7 +1504,7 @@ def apply_clone_diameter(
 
                     if is_an_identity:
                         cols = [c for c in ar_dict.keys() if c != "ID"]
-                        col_str = ", ".join(f"[{c}]" for c in cols)
+                        col_str = ", ".join(_require_identifier(c) for c in cols)
                         placeholders = ", ".join(["%s"] * len(cols))
                         cur.execute(f"INSERT INTO AnchorsName ({col_str}) VALUES ({placeholders}); SELECT SCOPE_IDENTITY() AS new_id;", [ar_dict[c] for c in cols])
                         new_id = cur.fetchone()["new_id"]
@@ -1441,7 +1513,7 @@ def apply_clone_diameter(
                         new_id = (cur.fetchone()["max_id"] or 0) + 1
                         ar_dict["ID"] = new_id
                         cols = list(ar_dict.keys())
-                        col_str = ", ".join(f"[{c}]" for c in cols)
+                        col_str = ", ".join(_require_identifier(c) for c in cols)
                         placeholders = ", ".join(["%s"] * len(cols))
                         cur.execute(f"INSERT INTO AnchorsName ({col_str}) VALUES ({placeholders})", [ar_dict[c] for c in cols])
                     total_anchors += 1
@@ -1465,7 +1537,7 @@ def apply_clone_diameter(
 
                             if is_ad_identity:
                                 d_cols = [c for c in dr_dict.keys() if c != "ID"]
-                                d_col_str = ", ".join(f"[{c}]" for c in d_cols)
+                                d_col_str = ", ".join(_require_identifier(c) for c in d_cols)
                                 d_placeholders = ", ".join(["%s"] * len(d_cols))
                                 cur.execute(f"INSERT INTO AnchorsDefinition ({d_col_str}) VALUES ({d_placeholders})", [dr_dict[c] for c in d_cols])
                             else:
@@ -1473,7 +1545,7 @@ def apply_clone_diameter(
                                 d_new_id = (cur.fetchone()["max_id"] or 0) + 1
                                 dr_dict["ID"] = d_new_id
                                 d_cols = list(dr_dict.keys())
-                                d_col_str = ", ".join(f"[{c}]" for c in d_cols)
+                                d_col_str = ", ".join(_require_identifier(c) for c in d_cols)
                                 d_placeholders = ", ".join(["%s"] * len(d_cols))
                                 cur.execute(f"INSERT INTO AnchorsDefinition ({d_col_str}) VALUES ({d_placeholders})", [dr_dict[c] for c in d_cols])
                             total_defs += 1
@@ -1490,7 +1562,7 @@ def apply_clone_diameter(
 
                             if is_ah_identity:
                                 h_cols = [c for c in hr_dict.keys() if c != "ID"]
-                                h_col_str = ", ".join(f"[{c}]" for c in h_cols)
+                                h_col_str = ", ".join(_require_identifier(c) for c in h_cols)
                                 h_placeholders = ", ".join(["%s"] * len(h_cols))
                                 cur.execute(f"INSERT INTO AnchorsHoleDefinition ({h_col_str}) VALUES ({h_placeholders})", [hr_dict[c] for c in h_cols])
                             else:
@@ -1498,7 +1570,7 @@ def apply_clone_diameter(
                                 h_new_id = (cur.fetchone()["max_id"] or 0) + 1
                                 hr_dict["ID"] = h_new_id
                                 h_cols = list(hr_dict.keys())
-                                h_col_str = ", ".join(f"[{c}]" for c in h_cols)
+                                h_col_str = ", ".join(_require_identifier(c) for c in h_cols)
                                 h_placeholders = ", ".join(["%s"] * len(h_cols))
                                 cur.execute(f"INSERT INTO AnchorsHoleDefinition ({h_col_str}) VALUES ({h_placeholders})", [hr_dict[c] for c in h_cols])
                             total_holes += 1
@@ -1521,6 +1593,7 @@ def apply_clone_diameter(
 
 def preview_remove_diameter(database: str, diameter: float) -> dict:
     """Preview all rows across related tables that would be deleted for ``diameter``."""
+    _require_database(database)
     catalog_type = guess_catalog_type(database)
     if catalog_type not in ("bolt", "anchor"):
         raise ValueError(
@@ -1546,15 +1619,16 @@ def preview_remove_diameter(database: str, diameter: float) -> dict:
             for table in ("SetBolts", "SetNutsBolts", "SetOfBolts", "ScrewNew", "BoltsDistances"):
                 if table not in tables:
                     continue
+                quoted_table = _require_identifier(table)
                 cur.execute(
-                    f"SELECT COUNT(*) AS cnt FROM [{table}] WHERE Diameter = %s",
+                    f"SELECT COUNT(*) AS cnt FROM {quoted_table} WHERE Diameter = %s",
                     (diameter,),
                 )
                 cnt = cur.fetchone()["cnt"]
                 samples = []
                 if cnt and table in ("SetBolts", "SetNutsBolts"):
                     cur.execute(
-                        f"SELECT TOP 5 * FROM [{table}] WHERE Diameter = %s",
+                        f"SELECT TOP 5 * FROM {quoted_table} WHERE Diameter = %s",
                         (diameter,),
                     )
                     samples = cur.fetchall()
@@ -1605,8 +1679,9 @@ def preview_remove_diameter(database: str, diameter: float) -> dict:
             for table in ("SetNutsBolts", "BoltsDistances"):
                 if table not in tables:
                     continue
+                quoted_table = _require_identifier(table)
                 cur.execute(
-                    f"SELECT COUNT(*) AS cnt FROM [{table}] WHERE Diameter = %s",
+                    f"SELECT COUNT(*) AS cnt FROM {quoted_table} WHERE Diameter = %s",
                     (diameter,),
                 )
                 cnt = cur.fetchone()["cnt"]
@@ -1653,6 +1728,7 @@ def preview_remove_diameter(database: str, diameter: float) -> dict:
 
 def apply_remove_diameter(database: str, diameter: float) -> dict:
     """Delete ``diameter`` and all its related records across bolt or anchor tables in one transaction."""
+    _require_database(database)
     catalog_type = guess_catalog_type(database)
     if catalog_type not in ("bolt", "anchor"):
         raise ValueError(
@@ -1668,7 +1744,8 @@ def apply_remove_diameter(database: str, diameter: float) -> dict:
             for table in ("SetBolts", "SetNutsBolts", "SetOfBolts", "ScrewNew", "BoltsDistances"):
                 if table not in tables:
                     continue
-                cur.execute(f"DELETE FROM [{table}] WHERE Diameter = %s", (diameter,))
+                quoted_table = _require_identifier(table)
+                cur.execute(f"DELETE FROM {quoted_table} WHERE Diameter = %s", (diameter,))
                 if cur.rowcount:
                     deleted_counts[table] = cur.rowcount
 
@@ -1697,7 +1774,8 @@ def apply_remove_diameter(database: str, diameter: float) -> dict:
             for table in ("SetNutsBolts", "BoltsDistances"):
                 if table not in tables:
                     continue
-                cur.execute(f"DELETE FROM [{table}] WHERE Diameter = %s", (diameter,))
+                quoted_table = _require_identifier(table)
+                cur.execute(f"DELETE FROM {quoted_table} WHERE Diameter = %s", (diameter,))
                 if cur.rowcount:
                     deleted_counts[table] = cur.rowcount
 

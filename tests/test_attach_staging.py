@@ -31,6 +31,7 @@ def client(monkeypatch, tmp_path):
         lambda name, mdf, ldf: calls["attached"].append((name, mdf, ldf)),
     )
     monkeypatch.setattr(app_module.db, "guess_catalog_type", lambda name: "bolt")
+    monkeypatch.setattr(app_module.db, "list_databases", lambda: [])
     monkeypatch.setattr(
         app_module.metadata, "library_kind",
         lambda name: calls["library"].append(name) or "",
