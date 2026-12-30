@@ -267,7 +267,7 @@ catalog file, operation, expected vs observed, screenshot/log, verdict.
 
 ## Done log
 
-- [x] Read-only shear-stud browser, completeness checks, preview-only clone plan.
+- [x] Shear-stud browser, completeness checks and clone preview plan (transactional clone apply added in D1).
 - [x] Inches display for stud dimensions (nearest 1/16, `≈` marker).
 - [x] Sub-style usage ("referenced by") and orphan scan for style exports.
 - [x] Catalog health report across bolt, anchor, shear-stud and style catalogs.
@@ -349,6 +349,11 @@ catalog file, operation, expected vs observed, screenshot/log, verdict.
   empty library flags; reused names clear stale entries before attach/create;
   missing/corrupt/incomplete metadata blocks writes; post-SQL attach metadata
   failures roll back the attachment or record an explicit write block (618 tests).
+- [x] Corrected stale shear-stud workflow guidance (issue #29): `add-diameter`
+  redirects shear-stud catalogs to `/db/<db>/shear-stud-browser` with copy
+  explaining the supported preview-then-apply transactional clone workflow;
+  browser/preview templates and docs distinguish read-only browsing, preview,
+  apply and delivered-library restrictions.
 - [x] Centralized SQL identifier validation and quoting (issue #28): shared
   `utils/sqlident.py` policy (strict database names, catalog table/column names
   with spaces preserved), quote/validate helpers audited across `db.py`,

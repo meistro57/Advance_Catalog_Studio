@@ -5,6 +5,14 @@
 <p><a href="/db/{{ database }}/shear-stud-browser">&laquo; Back to shear-stud browser</a></p>
 
 <h4 class="mb-1">Clone proposal <span class="badge bg-secondary">preview only</span></h4>
+{% if library_label %}
+<div class="alert alert-warning">
+    <strong>Read-only copy.</strong>
+    This database was attached from a delivered Advance Steel library
+    ({{ library_label }}). You can review this preview, but applying a clone is blocked;
+    attach a copy under a new name to edit it.
+</div>
+{% endif %}
 <p class="text-muted small mb-3">
     Proposed rows for adding a stud diameter to
     <strong>{{ plan.source.standard }}</strong> / {{ plan.source.material }}.
@@ -17,7 +25,7 @@
     Scaled geometry is a starting estimate, not certified manufacturer data.
 </div>
 
-{% if plan.ok %}
+{% if plan.ok and not library_label %}
 <div class="card border-0 shadow-sm mb-3" id="applyCloneCard">
     <div class="card-body py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
         <div class="small">
@@ -43,6 +51,11 @@
             </button>
         </form>
     </div>
+</div>
+{% elif plan.ok and library_label %}
+<div class="alert alert-warning py-2 small">
+    <strong>Apply clone is blocked:</strong> this is a read-only delivered-library copy.
+    Attach a copy under a new database name to apply clones.
 </div>
 {% endif %}
 
@@ -164,7 +177,8 @@
 <div class="text-muted small">
     To change the proposal, return to the
     <a href="/db/{{ database }}/shear-stud-browser">shear-stud browser</a> and adjust
-    the plan form. Build a write path only after the connector schema and this
-    proposal pattern have been verified against Advance Steel 2026.
+    the plan form. <strong>Apply clone</strong> re-validates this proposal, takes a
+    pre-change snapshot and writes all rows in one transaction; delivered Astor
+    library copies stay read-only.
 </div>
 {% endblock %}

@@ -565,23 +565,23 @@ the stud records and add `ConnectorStandard` / `ConnectorMaterial` /
 generic "has SetBolts -> bolt" rule, or shear-stud catalogs misclassify as
 bolts (see `docs/shear-stud-schema.md` for the full observed schema, keys,
 minimum record set, and naming conventions). Field meanings such as
-`SetBolts.Type` are recorded as OBSERVED only — nothing in the connector
-shape is verified against a live AS 2026 install yet, so there is no
-shear-stud writing UI; adding one must start from that schema note.
+`SetBolts.Type` are recorded as OBSERVED only; the transactional diameter
+clone round trip is verified (`A3.1`), and adding any other connector write
+path must start from that schema note.
 
-`catalog_studio/utils/shear_studs.py` is the read-only slice: pure functions
-build a per-(standard, material, diameter) model from the connector rows plus
-`SetBolts`, apply the documented completeness rules (lookup rows, diameter
-row, distance rule, relation row, at least one stud length) and emit
-error/warning/note issues. `get_browser_model()` only reads. The page is
-`/db/<db>/shear-stud-browser` (`shear_stud_browser` route, template
+`catalog_studio/utils/shear_studs.py` provides the browser model and clone
+engine: pure functions build a per-(standard, material, diameter) model from
+the connector rows plus `SetBolts`, apply the documented completeness rules
+(lookup rows, diameter row, distance rule, relation row, at least one stud
+length) and emit error/warning/note issues. `get_browser_model()` only reads.
+The page is `/db/<db>/shear-stud-browser` (`shear_stud_browser` route, template
 `shear_stud_browser.html`, linked from the dashboard for `shear stud`
 catalogs) and `db.get_catalog_diameters()` has its own connector branch so
 `ConnectorDiameters` show up on the dashboard with orphan detection. The
-bolt-diameter clone route redirects for these catalogs (its engine copies
-tables they do not have), and the dashboard hides that button. The pure
-model, validation, filtering and the route are unit-tested; nothing writes to
-a connector catalog.
+bolt-diameter clone route redirects these catalogs to the Shear Stud Browser's
+transactional clone workflow (its engine copies tables they do not have), and
+the dashboard hides the bolt clone button. The pure model, validation,
+filtering and routes are unit-tested.
 
 `plan_clone()` in the same module is the **preview-only** clone proposal
 (`POST /db/<db>/shear-stud-browser/clone-preview`, template
@@ -594,7 +594,8 @@ when asked, are labelled as estimates, and weight is left empty when no source
 stud of that length exists. The preview is the review artifact;
 `/db/<db>/shear-stud-browser/clone-apply` re-validates the same plan, takes a
 fail-closed pre-change snapshot and inserts the rows in one transaction
-(`A3.1` verified). `ConnectorRelations.Key` is proposed as `max(Key)+1` (not an
+(`A3.1` verified); delivered-library copies stay read-only so they can preview
+but not apply. `ConnectorRelations.Key` is proposed as `max(Key)+1` (not an
 identity column in the export).
 
 ## Fabrication detail sheet (issue #2)

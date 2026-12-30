@@ -1,9 +1,11 @@
 # utils/shear_studs.py
-"""Read-only shear-stud (connector) browser model.
+"""Shear-stud (connector) browser model and transactional clone engine.
 
-Issue #4, first slice: normalize and validate an attached connector catalog
-without writing to it. The shape it expects is documented in
-`docs/shear-stud-schema.md` and is OBSERVED from the Nelson H4L export only:
+Issue #4: normalize and validate an attached connector catalog. The browser
+and `plan_clone()` preview are read-only; `apply_clone()` writes one verified
+clone proposal in a single transaction when explicitly invoked after a
+fail-closed pre-change snapshot. The shape it expects is documented in
+`docs/shear-stud-schema.md` and is OBSERVED from the Nelson H4L exports:
 
 - `ConnectorStandard` / `ConnectorMaterial` are the family and grade lookups;
 - `ConnectorDiameters` holds the shank diameters (mm `Key`);
@@ -11,13 +13,14 @@ without writing to it. The shape it expects is documented in
 - `ConnectorRelations` links one (standard, material, diameter) triple;
 - `SetBolts` holds the stud records themselves (reused bolt-shaped table).
 
-Nothing here is verified against a live Advance Steel 2026 install, so the
-field semantics stay OBSERVED. In particular `SetBolts.Type` is displayed but
-never validated: whether it discriminates connectors from bolts is unconfirmed.
+Field meanings beyond the verified clone round trip (A3.1) stay OBSERVED;
+in particular `SetBolts.Type` is displayed but never validated: whether it
+discriminates connectors from bolts is unconfirmed.
 
 The normalized model is built by pure functions from row dicts so the mapping,
 completeness rules and filtering are unit-tested without a database. The SQL
-helpers at the bottom only read.
+helpers at the bottom read the catalog; `apply_clone()` is the only writer and
+runs in a single transaction.
 """
 
 import html
@@ -1040,8 +1043,8 @@ def plan_clone(groups, relation_keys, diameter_keys, standard, material,
 
     PREVIEW ONLY: the result is a set of INSERT-shaped rows plus the issues
     that make them unsafe to apply. Nothing here writes SQL and nothing claims
-    the rows are correct — the connector schema is still unverified, and every
-    scaled value is a starting estimate.
+    the rows are certified data — every scaled value is a starting estimate.
+    `apply_clone()` re-validates this plan and is the only writer.
     """
     issues = []
     source = find_group(groups, standard, material, to_float(source_diameter))
@@ -1287,7 +1290,7 @@ def plan_clone(groups, relation_keys, diameter_keys, standard, material,
 
 
 # --------------------------------------------------------------------------
-# SQL gathering (read-only)
+# SQL gathering (browser reads)
 # --------------------------------------------------------------------------
 
 def _rows(database, table):

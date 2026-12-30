@@ -194,7 +194,121 @@ def test_add_diameter_redirects_for_shear_stud_catalogs(monkeypatch):
     from app import app
     monkeypatch.setattr("utils.db.guess_catalog_type", lambda database: "shear stud")
     resp = app.test_client().get("/db/NelsonH4L/add-diameter")
-    assert resp.status_code == 302 and resp.headers["Location"].endswith("/db/NelsonH4L")
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/db/NelsonH4L/shear-stud-browser")
+
+
+def test_add_diameter_guides_editable_shear_stud_to_clone_workflow(monkeypatch):
+    from app import app
+    monkeypatch.setattr("utils.db.guess_catalog_type", lambda database: "shear stud")
+    monkeypatch.setattr("utils.shear_studs.get_browser_model",
+                        lambda database: _fake_shear_stud_model())
+    client = app.test_client()
+    resp = client.get("/db/NelsonH4L/add-diameter", follow_redirects=False)
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/db/NelsonH4L/shear-stud-browser")
+    body = client.get(resp.headers["Location"]).get_data(as_text=True)
+    assert "transactional clone workflow" in body
+    assert "preview the proposed rows" in body
+    assert "apply the clone in one transaction" in body
+    assert "read-only shear-stud browser" not in body
+
+
+def _protected_stud_metadata(monkeypatch, tmp_path):
+    import json
+    import config
+    meta = tmp_path / "catalog_metadata.json"
+    meta.write_text(json.dumps({
+        "LibStud": {"catalog_type": "shear stud", "as_version": 2026,
+                    "library": "astorbase"},
+    }), encoding="utf-8")
+    monkeypatch.setattr(config, "METADATA_FILE", str(meta))
+    return meta
+
+
+def test_add_diameter_reports_read_only_for_protected_shear_stud(monkeypatch, tmp_path):
+    from app import app
+    _protected_stud_metadata(monkeypatch, tmp_path)
+    monkeypatch.setattr("utils.db.guess_catalog_type", lambda database: "shear stud")
+    monkeypatch.setattr("utils.shear_studs.get_browser_model",
+                        lambda database: _fake_shear_stud_model())
+    client = app.test_client()
+    resp = client.get("/db/LibStud/add-diameter", follow_redirects=False)
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/db/LibStud/shear-stud-browser")
+    body = client.get(resp.headers["Location"]).get_data(as_text=True)
+    assert "delivered Advance Steel library" in body
+    assert "stays read-only" in body
+    assert "applying a clone is blocked" in body
+    assert "transactional clone workflow" not in body
+
+
+def test_shear_stud_browser_copy_distinguishes_browsing_preview_and_apply(monkeypatch):
+    from app import app
+    monkeypatch.setattr("utils.db.guess_catalog_type", lambda database: "shear stud")
+    monkeypatch.setattr("utils.shear_studs.get_browser_model",
+                        lambda database: _fake_shear_stud_model())
+    body = app.test_client().get("/db/NelsonH4L/shear-stud-browser").get_data(as_text=True)
+    assert "browser + clone" in body
+    assert 'bg-secondary">read-only' not in body
+    assert "Editing and cloning stay out of scope" not in body
+    assert "there is no apply action until" not in body
+    assert "Plan a clone" in body
+    assert "Apply clone" in body
+    assert "preview only" in body.lower()
+
+
+def test_shear_stud_browser_marks_protected_library_read_only(monkeypatch, tmp_path):
+    from app import app
+    _protected_stud_metadata(monkeypatch, tmp_path)
+    monkeypatch.setattr("utils.db.guess_catalog_type", lambda database: "shear stud")
+    monkeypatch.setattr("utils.shear_studs.get_browser_model",
+                        lambda database: _fake_shear_stud_model())
+    body = app.test_client().get("/db/LibStud/shear-stud-browser").get_data(as_text=True)
+    assert "Read-only copy." in body
+    assert "preview a clone proposal" in body
+    assert "applying a clone is blocked" in body
+    assert "astorbase" in body or "delivered fasteners library" in body
+
+
+def test_shear_stud_clone_preview_protected_library_disables_apply(monkeypatch, tmp_path):
+    from app import app
+    _protected_stud_metadata(monkeypatch, tmp_path)
+    monkeypatch.setattr("utils.db.guess_catalog_type", lambda database: "shear stud")
+    monkeypatch.setattr("utils.shear_studs.get_browser_model",
+                        lambda database: _fake_shear_stud_model())
+    resp = app.test_client().post("/db/LibStud/shear-stud-browser/clone-preview", data={
+        "standard": "Nelson H4L", "material": "Mild Steel",
+        "source_diameter": "6", "target_diameter": "8", "lengths": "20",
+        "scale_geometry": "on",
+    })
+    assert resp.status_code == 200
+    body = resp.get_data(as_text=True)
+    assert "Read-only copy." in body
+    assert "Apply clone is blocked" in body
+    assert 'id="applyCloneCard"' not in body
+
+
+def test_protected_shear_stud_clone_apply_is_blocked(monkeypatch, tmp_path):
+    from app import app
+    _protected_stud_metadata(monkeypatch, tmp_path)
+    events = []
+    monkeypatch.setattr("utils.db.guess_catalog_type", lambda database: "shear stud")
+    monkeypatch.setattr("utils.snapshots.create_snapshot",
+                        lambda *a, **k: events.append("snapshot"))
+    monkeypatch.setattr("utils.shear_studs.apply_clone",
+                        lambda *a, **k: events.append("apply"))
+    client = app.test_client()
+    client.get("/")
+    with client.session_transaction() as sess:
+        token = sess["_csrf"]
+    resp = client.post("/db/LibStud/shear-stud-browser/clone-apply", data={
+        "csrf_token": token, "standard": "Nelson H4L", "material": "Mild Steel",
+        "source_diameter": "6", "target_diameter": "8", "lengths": "20",
+    })
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/db/LibStud")
+    assert events == []
 
 
 # --- shear-stud clone proposal (preview only) ------------------------------

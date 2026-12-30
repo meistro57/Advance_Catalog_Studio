@@ -819,7 +819,7 @@ def anchor_configurator_payload(database):
 
 
 # --------------------------------------------------------------------------
-# Shear-stud (connector) browser (issue #4, read-only first slice)
+# Shear-stud (connector) browser and transactional clone (issue #4)
 # --------------------------------------------------------------------------
 
 
@@ -827,9 +827,9 @@ def anchor_configurator_payload(database):
 def shear_stud_browser(database):
     """Family / grade / diameter / length browser for connector catalogs.
 
-    Read-only: the page only reads the Connector* tables plus SetBolts. The
-    observed schema is not yet verified against a live Advance Steel install,
-    so no editing or cloning is offered here.
+    The browser and clone preview only read the Connector* tables plus SetBolts;
+    the explicit clone-apply route writes one verified proposal in a transaction.
+    Delivered Astor library copies stay read-only even for clone-apply.
     """
     if db.guess_catalog_type(database) != "shear stud":
         flash("The shear-stud browser only supports shear-stud (connector) catalogs.", "warning")
@@ -890,6 +890,7 @@ def shear_stud_browser(database):
         units=units,
         number_text=shear_studs.number_text,
         stud_detail=detail,
+        library_label=metadata.library_label(metadata.get(database).get("library")),
     )
 
 
@@ -898,8 +899,9 @@ def shear_stud_clone_preview(database):
     """Preview the rows an "add stud diameter" clone would need.
 
     Preview only: the plan is generated in memory and rendered with the issues
-    that block it. No SQL is written and there is no apply action, because the
-    connector schema is not yet verified against a live Advance Steel install.
+    that block it. No SQL is written; a valid proposal offers the separate
+    clone-apply action (CSRF-checked, snapshot first, one transaction), except
+    for delivered-library copies which stay read-only.
     """
     if db.guess_catalog_type(database) != "shear stud":
         flash("The shear-stud browser only supports shear-stud (connector) catalogs.", "warning")
@@ -943,6 +945,7 @@ def shear_stud_clone_preview(database):
         options=model["options"],
         units=shear_studs.normalize_units(request.form.get("units")),
         number_text=shear_studs.number_text,
+        library_label=metadata.library_label(metadata.get(database).get("library")),
     )
 
 
@@ -1000,6 +1003,7 @@ def shear_stud_clone_apply(database):
             options=model["options"],
             units=units,
             number_text=shear_studs.number_text,
+            library_label=metadata.library_label(metadata.get(database).get("library")),
         )
 
     try:
@@ -1020,6 +1024,7 @@ def shear_stud_clone_apply(database):
             options=model["options"],
             units=units,
             number_text=shear_studs.number_text,
+            library_label=metadata.library_label(metadata.get(database).get("library")),
         )
 
     try:
@@ -1045,6 +1050,7 @@ def shear_stud_clone_apply(database):
             options=model["options"],
             units=units,
             number_text=shear_studs.number_text,
+            library_label=metadata.library_label(metadata.get(database).get("library")),
         )
 
     inserted = result["inserted"]
@@ -1165,15 +1171,29 @@ def fabrication_sheet(database):
 @app.route("/db/<database>/add-diameter", methods=["GET", "POST"])
 def add_diameter(database):
     catalog_type = db.guess_catalog_type(database)
-    # Shear-stud catalogs have no BoltsDiameters/SetOfBolts chain for the clone
-    # engine to copy (issue #4); their write path is still unverified.
+    # Shear-stud catalogs have no BoltsDiameters/SetOfBolts chain for this clone
+    # engine; they use the browser's transactional clone workflow instead (D1).
     if catalog_type == "shear stud":
-        flash(
-            "Bolt-diameter cloning does not apply to shear-stud catalogs yet; "
-            "use the read-only shear-stud browser instead.",
-            "warning",
-        )
-        return redirect(url_for("show_database", database=database))
+        blocked = _library_block(database)
+        library = metadata.get(database).get("library")
+        if library or (blocked and "delivered Advance Steel library" in blocked):
+            label = metadata.library_label(library) or (blocked or "delivered library")
+            message = (
+                f"'{database}' was attached from a delivered Advance Steel library "
+                f"({label}) and stays read-only. The Shear Stud Browser can preview "
+                "a clone proposal, but applying a clone is blocked; attach a copy "
+                "under a new name to edit it."
+            )
+            flash(message, "warning")
+        else:
+            flash(
+                "Bolt-diameter cloning does not apply to shear-stud catalogs. "
+                "Use the Shear Stud Browser's transactional clone workflow: plan "
+                "a clone to preview the proposed rows, then apply the clone in one "
+                "transaction after a pre-change snapshot.",
+                "info",
+            )
+        return redirect(url_for("shear_stud_browser", database=database))
     existing_diameters = db.get_catalog_diameters(database)
     meta = metadata.get(database)
     presets = db.STANDARD_DIAMETERS

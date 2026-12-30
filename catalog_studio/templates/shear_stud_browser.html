@@ -7,7 +7,7 @@
 <div class="d-flex justify-content-between align-items-start mb-3">
     <div>
         <h4 class="mb-1">
-            Shear Stud Catalog <span class="badge bg-secondary">read-only</span>
+            Shear Stud Catalog <span class="badge bg-secondary">browser + clone</span>
         </h4>
         <div class="text-muted small">
             Families, grades, diameters and lengths read from
@@ -29,11 +29,25 @@
     </div>
 </div>
 
+{% if library_label %}
+<div class="alert alert-warning d-flex justify-content-between align-items-start gap-3">
+    <div>
+        <strong>Read-only copy.</strong>
+        This database was attached from a delivered Advance Steel library
+        ({{ library_label }}). You can browse and preview a clone proposal, but
+        applying a clone is blocked; attach a copy under a new name to edit it.
+    </div>
+    <span class="badge bg-warning text-dark text-nowrap">read-only</span>
+</div>
+{% endif %}
+
 <div class="alert alert-warning py-2 small">
-    <strong>Observed schema, not round-trip verified.</strong>
-    Field meanings here come from a single Nelson H4L export
-    (<code>docs/shear-stud-schema.md</code>). Nothing on this page writes to the
-    catalog, and <code>SetBolts.Type</code> is shown but not interpreted.
+    <strong>Observed schema, round-trip verified for diameter cloning (A3.1).</strong>
+    Field meanings here come from the Nelson H4L exports
+    (<code>docs/shear-stud-schema.md</code>). The browser and clone preview only
+    read the catalog; only the explicit <strong>Apply clone</strong> action on a
+    valid proposal writes rows (after a pre-change snapshot), and
+    <code>SetBolts.Type</code> is shown but not interpreted.
 </div>
 
 <div class="row g-2 mb-3">
@@ -178,8 +192,10 @@
         </div>
         <p class="text-muted small mb-0 mt-2">
             Blank along/across fields take the scaled source rule. The preview lists every
-            proposed row plus duplicate, completeness and name-conflict findings; there is
-            no apply action until the connector schema is verified.
+            proposed row plus duplicate, completeness and name-conflict findings. When the
+            proposal has no blocking errors, the proposal page offers the separate
+            <strong>Apply clone</strong> action (CSRF-checked, pre-change snapshot, one
+            transaction); delivered Astor library copies stay read-only.
         </p>
     </form>
 </details>
@@ -442,9 +458,11 @@
 {% endif %}
 
 <div class="text-muted small mt-3">
-    Read-only view of the observed connector schema. Diameter lookup names keep the
+    Browser view of the observed connector schema. Diameter lookup names keep the
     authored <code>RunName</code> whitespace; incomplete records are flagged, not
-    repaired. Editing and cloning stay out of scope until the schema is verified
-    against Advance Steel 2026.
+    repaired in place. To add a diameter, use <strong>Plan a clone</strong> to preview
+    the rows and then <strong>Apply clone</strong> on the proposal page (one
+    transaction after a pre-change snapshot). Delivered Astor library copies remain
+    read-only.
 </div>
 {% endblock %}

@@ -338,7 +338,7 @@ Opening an attached database shows every table and its live row count. Bolt and 
 - nominal and internal millimetre values;
 - related-record totals;
 - orphan warnings for diameters with no working child records;
-- shortcuts to the guided diameter tool and database-wide find/replace (shear-stud catalogs get the read-only stud browser instead).
+- shortcuts to the guided diameter tool and database-wide find/replace (shear-stud catalogs get the Shear Stud Browser and its transactional clone workflow instead).
 
 Drawing-style databases show a **Drawing Style Editor** button instead of the diameter tools.
 
@@ -515,7 +515,7 @@ Autodesk's own Drawing Style Manager guide confirms the model and the two copy m
 
 ### Shear-stud (connector) browser
 
-Catalogs that carry the `Connector*` tables (currently the Nelson H4L export) are detected as `shear stud` and get a **read-only** browser at `/db/<db>/shear-stud-browser`:
+Catalogs that carry the `Connector*` tables (currently the Nelson H4L exports) are detected as `shear stud` and get a browser at `/db/<db>/shear-stud-browser` with a preview-then-apply transactional clone workflow:
 
 - **Families and lengths** — one card per family, one table per grade, one row per diameter with the authored `ConnectorDiameters.RunName`, the hole/spacing rule from `ConnectorDistances`, and every stud length as a chip (clicking one filters the stud table to that length).
 - **Studs** — family, grade, diameter, length, display name, head diameter × height with round or n-sided head, weight and the raw `SetBolts.Type`, with a status column carrying the validation findings for each record.
@@ -524,7 +524,7 @@ Catalogs that carry the `Connector*` tables (currently the Nelson H4L export) ar
 - **Units** — a `mm` / `inch` toggle switches every displayed dimension (diameters, lengths, hole rules, head geometry) without touching the stored millimetre values; inches reuse the fabrication-sheet convention (nearest 1/16 in, reduced fraction, `≈` when the millimetre value is not exactly representable). Filter links and the clone form carry the choice, while the clone proposal table keeps showing the values as they would be stored.
 - **Clone proposal (preview only)** — a "Plan a clone" form takes a source family/grade/diameter plus a target diameter and free-form length list, then renders the INSERT-shaped rows it *would* need in `ConnectorDiameters`, `ConnectorDistances`, `ConnectorRelations` and `SetBolts`. Optionally it scales head geometry, weight and the hole rule by the diameter ratio and says so; blank along/across fields fall back to the (scaled) source rule. Duplicate diameters, lengths, names and relation keys, incomplete sources, non-numeric input and tight spacing are reported as issues that block the plan. The proposal is the review artifact; the separate **clone apply** action re-validates the same plan, takes a pre-change snapshot and inserts the rows in one transaction.
 
-The page itself never writes. Field meanings are **observed** from the exports; the clone round trip is verified (`A3.1`), and the only write path is the explicit clone-apply action above. Schema notes: [`docs/shear-stud-schema.md`](docs/shear-stud-schema.md).
+The browser and clone preview only read the catalog. Field meanings are **observed** from the exports; the diameter-clone round trip is verified (`A3.1`), and the only write path is the explicit **clone apply** action above (CSRF-checked, pre-change snapshot, one transaction). Delivered `Astor*` library copies stay read-only, so preview is available but apply is blocked. Schema notes: [`docs/shear-stud-schema.md`](docs/shear-stud-schema.md).
 
 ## Why bolt diameters are difficult
 

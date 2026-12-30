@@ -55,7 +55,7 @@ These only render a preview from the submitted values. They never reach
 
 | Route | Endpoint | Why it is token-free |
 | --- | --- | --- |
-| `/db/<db>/shear-stud-browser/clone-preview` | `shear_stud_clone_preview` | builds the preview-only clone proposal in memory (issue #4 has no apply route) |
+| `/db/<db>/shear-stud-browser/clone-preview` | `shear_stud_clone_preview` | builds the preview-only clone proposal in memory; the separate `clone-apply` POST is CSRF-protected |
 | `/db/<db>/drawing-style/label-preview` | `drawing_style_label_preview` | parses a label formula string and returns HTML |
 | `/db/<db>/bolt-set-viewer/sketch` | `bolt_set_viewer_sketch` | checks the token itself, because the payload is JSON (`csrf_token` in the body) |
 
