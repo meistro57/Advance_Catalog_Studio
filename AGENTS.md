@@ -52,14 +52,18 @@ transaction after taking a pre-change snapshot.
   scan, catalog health report, fabrication sheet model, shear-stud browser
   model and clone plan, staging cleanup, connection timeouts, the diameter
   clone's replace-before-insert order, find & replace's single transaction and
-  legacy-type casts, detach/backup connection recovery, the SQL file-version
+  legacy-type casts, detach/backup connection recovery, fault-injection
+  regressions for add-diameter mid-statement failures, drawing-style save/rule
+  rollback, export copy/replacement pair recovery, snapshot cleanup and
+  staging-purge confirmation/CSRF, the SQL file-version
   guard, the docker commands and local-mode file operations that stage files
   into the runtime, the DXF
   hand-edit diff (parser, classification, diff, intent, scale and style
   matching), the light/dark theme hooks and shared design layer, and the inline
-  SVG icon set / offline asset rule) — no database needed. The clone and
-  find/replace tests stub the cursor, so they assert statement order and
-  commit/rollback rather than SQL Server behaviour.
+  SVG icon set / offline asset rule) — no database needed. The database tests
+  stub the cursor and use temporary files, so they assert statement order,
+  commit/rollback calls, cleanup and route outcomes rather than SQL Server
+  transaction or filesystem crash behaviour.
 - **No configured linter, no Makefile, no packaging config exist.** CI exists:
   `.github/workflows/ci.yml` runs `compileall`, `pytest tests/` and
   `pyflakes catalog_studio tests *.py` on every push/PR. Verification of real
@@ -464,14 +468,14 @@ OFFLINE inside a context manager whose `finally` sets it ONLINE) so the copied
 pair is as clean as a detach while the database stays attached for the next
 edit. Both copy the files into `exports/` under `<db>.mdf` / `<db>_log.ldf`
 through temporary names and replace the matched pair only after both copies
-are present and non-empty, overwriting the previous pair of the same name;
-export-copy then returns the **mdf alone** as an attachment (Advance Steel
-rebuilds the log), and a failure flashes and redirects back to the sending
-page without touching the previous pair. Both paths call
-`db.ensure_windows_file_paths()` first: Advance Steel refuses a database whose
-recorded file paths are Linux paths. Automated SQL Server 2019 round-trip
-evidence is `docs/verification-log.md` A6.11; the live Advance Steel import
-checklist is `docs/a6-manual-verification.md`.
+are present and non-empty, backing up any previous pair and restoring it if
+replacement fails part-way; export-copy then returns the **mdf alone** as an
+attachment (Advance Steel rebuilds the log), and a failure flashes and
+redirects back to the sending page without touching the previous pair. Both
+paths call `db.ensure_windows_file_paths()` first: Advance Steel refuses a
+database whose recorded file paths are Linux paths. Automated SQL Server 2019
+round-trip evidence is `docs/verification-log.md` A6.11; the live Advance Steel
+import checklist is `docs/a6-manual-verification.md`.
 
 Also available per table: browse/filter/add/edit/duplicate/delete rows, and a
 database-wide find & replace over all text columns. Every POST that can write

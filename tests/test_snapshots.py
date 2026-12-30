@@ -83,8 +83,11 @@ def test_create_snapshot_propagates_a_backup_failure(monkeypatch, tmp_path):
 
 
 def test_create_snapshot_propagates_a_copy_failure(monkeypatch, tmp_path):
+    removed = []
     monkeypatch.setattr(snapshots.config, "SNAPSHOT_DIR", str(tmp_path))
     monkeypatch.setattr("utils.db.backup_database", lambda *a, **k: None)
+    monkeypatch.setattr("utils.docker_ops.remove_in_container",
+                        lambda path: removed.append(path))
 
     def fail_copy(*args, **kwargs):
         raise RuntimeError("docker cp failed")
@@ -92,6 +95,9 @@ def test_create_snapshot_propagates_a_copy_failure(monkeypatch, tmp_path):
     monkeypatch.setattr("utils.docker_ops.copy_out_of_container", fail_copy)
     with pytest.raises(RuntimeError, match="docker cp failed"):
         snapshots.create_snapshot("A325TC_mark", "x", FIXED_NOW)
+    assert removed and removed[0].endswith(".bak")
+    assert not list(tmp_path.rglob("*.bak"))
+    assert not list(tmp_path.rglob("*.json"))
 
 
 def test_list_snapshots_reads_manifests_newest_first(monkeypatch, tmp_path):

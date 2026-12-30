@@ -5,6 +5,7 @@ import io
 import json
 import os
 import secrets
+import shutil
 import threading
 
 from flask import (
@@ -277,10 +278,19 @@ def uploads_purge():
     except staging_cleanup.StagingCleanupError as e:
         flash(f"Purge failed: {e}", "danger")
         return redirect(url_for("index"))
-    flash(
-        f"Purged {result['purged']} item(s) from the staging trash "
-        f"({result['bytes'] / 1024:.2f} KiB reclaimed).", "success"
-    )
+    if result.get("failed"):
+        flash(
+            f"Could not purge {len(result['failed'])} item(s) from the staging "
+            "trash; the remaining item(s) are still there.",
+            "danger",
+        )
+    if result["purged"]:
+        flash(
+            f"Purged {result['purged']} item(s) from the staging trash "
+            f"({result['bytes'] / 1024:.2f} KiB reclaimed).", "success"
+        )
+    elif not result.get("failed"):
+        flash("The staging trash is already empty.", "info")
     return redirect(url_for("index"))
 
 
@@ -320,10 +330,19 @@ def exports_purge():
     except staging_cleanup.StagingCleanupError as e:
         flash(f"Purge failed: {e}", "danger")
         return redirect(url_for("index"))
-    flash(
-        f"Purged {result['purged']} item(s) from the export trash "
-        f"({result['bytes'] / 1048576:.2f} MiB reclaimed).", "success"
-    )
+    if result.get("failed"):
+        flash(
+            f"Could not purge {len(result['failed'])} item(s) from the export "
+            "trash; the remaining item(s) are still there.",
+            "danger",
+        )
+    if result["purged"]:
+        flash(
+            f"Purged {result['purged']} item(s) from the export trash "
+            f"({result['bytes'] / 1048576:.2f} MiB reclaimed).", "success"
+        )
+    elif not result.get("failed"):
+        flash("The export trash is already empty.", "info")
     return redirect(url_for("index"))
 
 
@@ -1460,14 +1479,27 @@ def _export_pair(database, files, mdf_name, ldf_name):
 
     Both copies land in temporary names beside their destinations first; the
     final ``.mdf`` and ``_log.ldf`` are replaced only after both copies are
-    present and non-empty. A failed or empty copy therefore never leaves a
-    new mdf beside an older ldf (or the reverse) in ``exports/``.
+    present and non-empty. Any previous pair is backed up before the two
+    replacements so a failure part-way through restores the previous complete
+    pair instead of leaving a mismatched new/old half behind.
     """
     export_dir = config.EXPORT_DIR
     os.makedirs(export_dir, exist_ok=True)
     suffix = secrets.token_hex(6)
+    final_mdf = os.path.join(export_dir, mdf_name)
+    final_ldf = os.path.join(export_dir, ldf_name)
     tmp_mdf = os.path.join(export_dir, f".{mdf_name}.{suffix}.tmp")
     tmp_ldf = os.path.join(export_dir, f".{ldf_name}.{suffix}.tmp")
+    backup_mdf = os.path.join(export_dir, f".{mdf_name}.{suffix}.prev")
+    backup_ldf = os.path.join(export_dir, f".{ldf_name}.{suffix}.prev")
+    keep_backups = False
+
+    def remove_quietly(path):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
     try:
         docker_ops.copy_out_of_container(files["mdf"], tmp_mdf)
         docker_ops.copy_out_of_container(files["ldf"], tmp_ldf)
@@ -1476,15 +1508,36 @@ def _export_pair(database, files, mdf_name, ldf_name):
                 raise RuntimeError(
                     f"The exported {label} for '{database}' is missing or empty."
                 )
-        os.replace(tmp_mdf, os.path.join(export_dir, mdf_name))
-        os.replace(tmp_ldf, os.path.join(export_dir, ldf_name))
-    except Exception:
-        for path in (tmp_mdf, tmp_ldf):
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
-        raise
+        had_mdf = os.path.isfile(final_mdf)
+        had_ldf = os.path.isfile(final_ldf)
+        if had_mdf:
+            shutil.copyfile(final_mdf, backup_mdf)
+        if had_ldf:
+            shutil.copyfile(final_ldf, backup_ldf)
+        try:
+            os.replace(tmp_mdf, final_mdf)
+            os.replace(tmp_ldf, final_ldf)
+        except Exception:
+            restored = True
+            for final_path, backup_path, had_file in (
+                (final_mdf, backup_mdf, had_mdf),
+                (final_ldf, backup_ldf, had_ldf),
+            ):
+                try:
+                    if had_file:
+                        shutil.copyfile(backup_path, final_path)
+                    elif os.path.exists(final_path):
+                        os.unlink(final_path)
+                except OSError:
+                    restored = False
+            keep_backups = not restored
+            raise
+    finally:
+        remove_quietly(tmp_mdf)
+        remove_quietly(tmp_ldf)
+        if not keep_backups:
+            remove_quietly(backup_mdf)
+            remove_quietly(backup_ldf)
 
 
 @app.route("/db/<database>/export-copy", methods=["POST"])
@@ -1842,9 +1895,14 @@ def drawing_style_save(database):
     if not edits:
         flash("No changes.", "info")
     else:
-        n, errors = drawing_styles.apply_field_edits(database, edits)
-        if n:
-            flash(f"Saved {len(edits) - len(errors)} field(s) across {n} record(s).", "success")
+        try:
+            n, errors = drawing_styles.apply_field_edits(database, edits)
+        except Exception as e:
+            n, errors = 0, [f"Save failed: {e}"]
+        if n and not errors:
+            flash(f"Saved {len(edits)} field(s) across {n} record(s).", "success")
+        elif n:
+            flash(f"Saved {n} record(s), but some fields were skipped; see errors below.", "warning")
         for e in errors:
             flash(e, "danger")
     if request.headers.get("HX-Request"):
@@ -1885,8 +1943,7 @@ def drawing_style_rule(database):
             new_order = drawing_styles.insert_repr_item_after(database, key, order)
             flash(f"Rule copied to position {new_order}.", "success")
         elif action == "delete":
-            db.delete_row(database, "DetObjReprMapItems", {"Key": key, "Order": order})
-            drawing_styles.compact_repr_orders(database, key)
+            drawing_styles.delete_repr_item(database, key, order)
             flash("Rule deleted.", "success")
         elif action == "renumber":
             drawing_styles.compact_repr_orders(database, key)

@@ -25,7 +25,7 @@ Rules that apply to every item:
 - Any behavioural change needs pytest coverage; docs (`README.md`, `AGENTS.md`,
   `docs/*.md`) are updated in the same commit.
 
-Baseline: `main` green at 565 tests; read-only bolt/anchor/stud/style views,
+Baseline: `main` green at 723 tests; read-only bolt/anchor/stud/style views,
 the health report (with `#exportChecklist`) and the DXF hand-edit diff
 (issue #15 Phase 1) exist; the home dashboard is split into Fastener Management
 and Drawing Style Management realms with distinct colour palettes (issue #20);
@@ -253,9 +253,12 @@ catalog file, operation, expected vs observed, screenshot/log, verdict.
   attach back (detached) or marks the database write-blocked if rollback fails.
 - [ ] **H2 — Reference PDFs.** `docs/references/` holds the Autodesk guides and
   is git-ignored; keep a one-line note in the docs on what each is used for.
-- [ ] **H3 — Test gaps.** No automated coverage for: `add-diameter` apply,
-  detach/export, staging purge confirmation, drawing-style save/rule POST
-  permutations, JS layout.
+- [~] **H3 — Test gaps.** Fault-injection regressions (issue #31) cover
+  `add-diameter` mid-statement rollback (bolt and anchor), drawing-style
+  save/rule rollback, detach `MULTI_USER` recovery, export copy/replacement
+  failures that preserve the previous complete pair, snapshot cleanup,
+  staging-purge confirmation/CSRF and targeted connection cleanup with synthetic
+  cursors and temporary files. Remaining: JS layout parity coverage.
 - [ ] **H4 — Sample data.** A multi-style drawing-style export and a second
   shear-stud catalog would strengthen the read-only features; only add files that
   are safe to publish.
@@ -364,3 +367,11 @@ catalog file, operation, expected vs observed, screenshot/log, verdict.
   `drawing_styles.py` and `snapshots.py` including metadata-derived relations
   and find & replace columns; unsafe inputs rejected before SQL execution;
   attach/create refuse already-attached names without touching metadata (673 tests).
+- [x] Failure-recovery regression tests (issue #31, H3): deterministic
+  fault-injection tests for add-diameter mid-statement rollback, drawing-style
+  transactional save/rule failures, detach `MULTI_USER` recovery, export
+  copy/replacement failures preserving the previous complete pair, snapshot
+  cleanup, staging-purge confirmation/CSRF and connection cleanup. Fixed
+  interrupted pair-replacement recovery, partial drawing-style save/delete
+  writes, snapshot leftover files, purge failure reporting and targeted
+  connection/cursor leaks (723 tests).

@@ -261,11 +261,17 @@ fabrication sheet model, staging cleanup, connection timeouts, and route
 smoke tests. It also pins the write-safety behaviour of the guided tools: the
 diameter clone replaces the target before inserting, find & replace commits once
 or rolls back, detach and backup always close (and detach restores multi-user
-mode). The interface is pinned too: the light/dark tokens and shared design
+mode). The fault-injection regressions cover mid-statement add-diameter failures
+(bolt and anchor), drawing-style save/rule rollback, detach `MULTI_USER`
+recovery, export copy/replacement failures that preserve the previous complete
+pair, snapshot cleanup, staging-purge confirmation/CSRF and connection cleanup.
+The interface is pinned too: the light/dark tokens and shared design
 layer, the inline SVG icon set (no colour emoji, no CDN assets), and the
 drawing-style editor's menu screens. Those database tests stub the
-cursor, so they check the statements and commit/rollback calls rather than a live
-SQL Server:
+cursor and use temporary files, so they assert statement order,
+commit/rollback calls, cleanup and route outcomes rather than live SQL Server
+transaction or crash behaviour; live Advance Steel imports remain manual
+(checklist in `docs/a6-manual-verification.md`):
 
 ```bash
 pip install -r requirements-dev.txt   # adds pytest
@@ -288,7 +294,7 @@ pyflakes catalog_studio tests *.py
 4. **Inspect** the database: diameters and relationship warnings for catalogs, or the Drawing Style Editor and its integrity check for styles.
 5. **Preview** a guided operation such as Add / Clone Diameter or Find & Replace, or make edits in the style editor.
 6. **Apply** the change. Database changes run as transactions.
-7. **Export a copy** (or **Detach & Export** when you are finished with the pair). "Export a copy" downloads the `<database>.mdf` and leaves the database attached, so the loop *export → import into Advance Steel → change something → export again* does not cost you a re-attach. Advance Steel rebuilds the log from the mdf, so the mdf alone is what to import; the matching `.ldf` is still written to `exports/` for the dashboard. The export also records Windows file paths, which Advance Steel requires (it refuses a database carrying Linux paths and reports it as "Source database is older than Release 5.1!"). It takes the database offline for the few milliseconds the copy takes and brings it back online; if the copy fails the database is still brought back.
+7. **Export a copy** (or **Detach & Export** when you are finished with the pair). "Export a copy" downloads the `<database>.mdf` and leaves the database attached, so the loop *export → import into Advance Steel → change something → export again* does not cost you a re-attach. Advance Steel rebuilds the log from the mdf, so the mdf alone is what to import; the matching `.ldf` is still written to `exports/` for the dashboard. The export also records Windows file paths, which Advance Steel requires (it refuses a database carrying Linux paths and reports it as "Source database is older than Release 5.1!"). It takes the database offline for the few milliseconds the copy takes and brings it back online; if the copy fails the database is still brought back and the previous exported pair is kept if replacement was interrupted.
 8. **Test** it in a controlled Advance Steel environment before adopting it.
 
 Before you export, `/compare` shows what actually changed between the original export and the edited copy: tables that appeared or disappeared, row-count deltas and the diameter keys on each side.

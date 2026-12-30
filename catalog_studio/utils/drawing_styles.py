@@ -580,13 +580,14 @@ def is_drawing_style(database):
 
 def _rows(database, sql, params=()):
     conn, cur = _db().connect(database)
-    if params:
-        cur.execute(sql, params)
-    else:
-        cur.execute(sql)
-    rows = cur.fetchall()
-    conn.close()
-    return rows
+    try:
+        if params:
+            cur.execute(sql, params)
+        else:
+            cur.execute(sql)
+        return cur.fetchall()
+    finally:
+        conn.close()
 
 
 def load_relations(database):
@@ -880,7 +881,9 @@ def all_relation_options(database, relations=None):
 def apply_field_edits(database, edits, relations=None):
     """edits: list of (table, token, column, raw_text). Groups by row, coerces
     types (ft-in accepted on length columns), validates local relations, and
-    updates each row with the exactly-one-row guard. Returns (n_rows, errors)."""
+    updates all validated rows in one transaction with the exactly-one-row
+    guard. Returns (n_rows_updated, errors); on a SQL failure nothing is
+    committed and n_rows_updated is 0."""
     db = _db()
     tables = set(db.list_tables(database))
     relations = relations if relations is not None else load_relations(database)
@@ -893,7 +896,7 @@ def apply_field_edits(database, edits, relations=None):
         grouped.setdefault((table, token), {})[col] = raw
 
     opts_cache = {}
-    n = 0
+    pending = []
     for (table, token), cols in grouped.items():
         types = {c["COLUMN_NAME"]: c["DATA_TYPE"] for c in db.get_columns(database, table)}
         pk_cols = db.get_primary_key_columns(database, table)
@@ -945,18 +948,47 @@ def apply_field_edits(database, edits, relations=None):
                 errors.extend(dim_problems)
                 continue
         if updates:
-            try:
-                db.update_row(database, table, pk, updates)
-                n += 1
-            except Exception as e:
-                errors.append(f"{table}: {e}")
+            pending.append((table, pk, updates))
+
+    if not pending:
+        return 0, errors
+    conn = db._open_connection(database=database, autocommit=False)
+    n = 0
+    try:
+        cur = conn.cursor(as_dict=True)
+        for table, pk, updates in pending:
+            table_sql = sqlident.quote_identifier(table)
+            set_clause = ", ".join(
+                f"{sqlident.quote_identifier(col)} = %s" for col in updates
+            )
+            where_clause = " AND ".join(
+                f"{sqlident.quote_identifier(col)} = %s" for col in pk
+            )
+            cur.execute(
+                f"UPDATE {table_sql} SET {set_clause} WHERE {where_clause}",
+                list(updates.values()) + list(pk.values()),
+            )
+            if cur.rowcount != 1:
+                raise RuntimeError(
+                    f"{table}: update would affect {cur.rowcount} rows; rolled back."
+                )
+            n += 1
+        conn.commit()
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        errors.append(f"Save failed: {e}")
+        return 0, errors
+    finally:
+        conn.close()
     return n, errors
 
 
 def move_repr_item(database, map_key, order, direction):
     """Swap a representation rule with its neighbour (direction -1 up / +1 down).
     Order is part of the PK, so swap through a temporary value in one transaction."""
-    db = _db()
     rows = _rows(database, "SELECT [Order] FROM DetObjReprMapItems WHERE [Key] = %s ORDER BY [Order]", (map_key,))
     orders = [r["Order"] for r in rows]
     if order not in orders:
@@ -967,16 +999,20 @@ def move_repr_item(database, map_key, order, direction):
         return False
     a, b = orders[i], orders[j]
     tmp = -999999
-    conn, cur = db.connect(database)
-    conn.autocommit(False)
+    db = _db()
+    conn = db._open_connection(database=database, autocommit=False)
     try:
+        cur = conn.cursor(as_dict=True)
         q = "UPDATE DetObjReprMapItems SET [Order] = %s WHERE [Key] = %s AND [Order] = %s"
         cur.execute(q, (tmp, map_key, a))
         cur.execute(q, (a, map_key, b))
         cur.execute(q, (b, map_key, tmp))
         conn.commit()
     except Exception:
-        conn.rollback()
+        try:
+            conn.rollback()
+        except Exception:
+            pass
         raise
     finally:
         conn.close()
@@ -985,14 +1021,14 @@ def move_repr_item(database, map_key, order, direction):
 
 def compact_repr_orders(database, map_key):
     """Renumber Order 0..n-1 after deletes so there are no gaps."""
-    db = _db()
     rows = _rows(database, "SELECT [Order] FROM DetObjReprMapItems WHERE [Key] = %s ORDER BY [Order]", (map_key,))
     orders = [r["Order"] for r in rows]
     if orders == list(range(len(orders))):
         return
-    conn, cur = db.connect(database)
-    conn.autocommit(False)
+    db = _db()
+    conn = db._open_connection(database=database, autocommit=False)
     try:
+        cur = conn.cursor(as_dict=True)
         q = "UPDATE DetObjReprMapItems SET [Order] = %s WHERE [Key] = %s AND [Order] = %s"
         for i, o in enumerate(orders):
             cur.execute(q, (-1000000 - i, map_key, o))
@@ -1000,7 +1036,46 @@ def compact_repr_orders(database, map_key):
             cur.execute(q, (i, map_key, -1000000 - i))
         conn.commit()
     except Exception:
-        conn.rollback()
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
+def delete_repr_item(database, map_key, order):
+    """Delete one rule and compact the remaining order values in one transaction."""
+    db = _db()
+    conn = db._open_connection(database=database, autocommit=False)
+    try:
+        cur = conn.cursor(as_dict=True)
+        cur.execute(
+            "DELETE FROM DetObjReprMapItems WHERE [Key] = %s AND [Order] = %s",
+            (map_key, order),
+        )
+        if cur.rowcount != 1:
+            raise ValueError(
+                f"Delete would affect {cur.rowcount} rows in DetObjReprMapItems; rolled back."
+            )
+        cur.execute(
+            "SELECT [Order] FROM DetObjReprMapItems WHERE [Key] = %s ORDER BY [Order]",
+            (map_key,),
+        )
+        orders = [r["Order"] for r in cur.fetchall()]
+        if orders != list(range(len(orders))):
+            q = "UPDATE DetObjReprMapItems SET [Order] = %s WHERE [Key] = %s AND [Order] = %s"
+            for i, o in enumerate(orders):
+                cur.execute(q, (-1000000 - i, map_key, o))
+            for i in range(len(orders)):
+                cur.execute(q, (i, map_key, -1000000 - i))
+        conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
         raise
     finally:
         conn.close()
@@ -1012,9 +1087,9 @@ def insert_repr_item_after(database, map_key, order):
     src = db.get_row(database, "DetObjReprMapItems", {"Key": map_key, "Order": order})
     if not src:
         raise ValueError("Rule not found.")
-    conn, cur = db.connect(database)
-    conn.autocommit(False)
+    conn = db._open_connection(database=database, autocommit=False)
     try:
+        cur = conn.cursor(as_dict=True)
         cur.execute(
             "SELECT [Order] FROM DetObjReprMapItems WHERE [Key] = %s AND [Order] > %s ORDER BY [Order] DESC",
             (map_key, order),
@@ -1035,7 +1110,10 @@ def insert_repr_item_after(database, map_key, order):
         )
         conn.commit()
     except Exception:
-        conn.rollback()
+        try:
+            conn.rollback()
+        except Exception:
+            pass
         raise
     finally:
         conn.close()

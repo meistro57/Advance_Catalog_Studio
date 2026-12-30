@@ -149,7 +149,7 @@ def test_purge_removes_only_trash_contents(staging):
 
 def test_purge_missing_trash_is_noop(staging):
     _tmp, uploads = staging
-    assert sc.purge_trash(str(uploads)) == {"purged": 0, "bytes": 0}
+    assert sc.purge_trash(str(uploads)) == {"purged": 0, "bytes": 0, "failed": []}
 
 
 # --- routes ----------------------------------------------------------------

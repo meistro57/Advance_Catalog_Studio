@@ -552,8 +552,8 @@ def _exactly_one(database: str, table: str, sql: str, params: list, action: str)
     _require_database(database)
     _require_identifier(table)
     conn, cur = connect(database)
-    conn.autocommit(False)
     try:
+        conn.autocommit(False)
         cur.execute(sql, params)
         n = cur.rowcount
         if n != 1:
@@ -592,11 +592,13 @@ def insert_row(database: str, table: str, values: dict):
     col_list = ", ".join(_require_identifier(c) for c in cols)
     placeholders = ", ".join(["%s"] * len(cols))
     conn, cur = connect(database)
-    cur.execute(
-        f"INSERT INTO {quoted_table} ({col_list}) VALUES ({placeholders})",
-        list(values.values()),
-    )
-    conn.close()
+    try:
+        cur.execute(
+            f"INSERT INTO {quoted_table} ({col_list}) VALUES ({placeholders})",
+            list(values.values()),
+        )
+    finally:
+        conn.close()
 
 
 def duplicate_row(database: str, table: str, pk_cols: list, pk: dict):
@@ -821,8 +823,8 @@ def apply_find_replace(database: str, find_text: str, replace_text: str) -> dict
     results = {}
     pattern = _like_pattern(find_text)
     conn = _open_connection(database=database, autocommit=False)
-    cur = conn.cursor(as_dict=True)
     try:
+        cur = conn.cursor(as_dict=True)
         for table, column, data_type in _text_column_details(cur):
             quoted_table = _require_identifier(table)
             quoted_column = _require_identifier(column)
@@ -837,7 +839,10 @@ def apply_find_replace(database: str, find_text: str, replace_text: str) -> dict
                 results[f"{table}.{column}"] = affected
         conn.commit()
     except Exception:
-        conn.rollback()
+        try:
+            conn.rollback()
+        except Exception:
+            pass
         raise
     finally:
         conn.close()
@@ -1307,14 +1312,14 @@ def apply_clone_diameter(
     if abs(target_dia - source_dia) < 0.001:
         raise ValueError("Target diameter must differ from the source diameter.")
     _require_database(database)
-    conn = _open_connection(database=database, autocommit=False)
-    cur = conn.cursor(as_dict=True)
     tables = set(list_tables(database))
     catalog_type = guess_catalog_type(database)
     scale = (target_dia / source_dia) if source_dia else 1.0
     inserted_counts = {}
+    conn = _open_connection(database=database, autocommit=False)
 
     try:
+        cur = conn.cursor(as_dict=True)
         # 0a. The bolt branch copies every column verbatim, which is only safe on
         # tables without identity columns. Fail closed on anything else.
         if catalog_type == "bolt":
@@ -1582,9 +1587,12 @@ def apply_clone_diameter(
                     inserted_counts["AnchorsHoleDefinition"] = total_holes
 
         conn.commit()
-    except Exception as e:
-        conn.rollback()
-        raise e
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
     finally:
         conn.close()
 
@@ -1734,12 +1742,12 @@ def apply_remove_diameter(database: str, diameter: float) -> dict:
         raise ValueError(
             f"Remove diameter only supports bolt and anchor catalogs (got '{catalog_type}')."
         )
-    conn = _open_connection(database=database, autocommit=False)
-    cur = conn.cursor(as_dict=True)
     tables = set(list_tables(database))
     deleted_counts = {}
+    conn = _open_connection(database=database, autocommit=False)
 
     try:
+        cur = conn.cursor(as_dict=True)
         if catalog_type == "bolt":
             for table in ("SetBolts", "SetNutsBolts", "SetOfBolts", "ScrewNew", "BoltsDistances"):
                 if table not in tables:
@@ -1786,7 +1794,10 @@ def apply_remove_diameter(database: str, diameter: float) -> dict:
 
         conn.commit()
     except Exception:
-        conn.rollback()
+        try:
+            conn.rollback()
+        except Exception:
+            pass
         raise
     finally:
         conn.close()

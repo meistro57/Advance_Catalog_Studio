@@ -16,6 +16,7 @@ import datetime
 import json
 import os
 import re
+import tempfile
 
 import config
 from utils import db, docker_ops, sqlident
@@ -36,10 +37,41 @@ def snapshot_dir(database: str):
     return os.path.join(config.SNAPSHOT_DIR, database)
 
 
+def _write_manifest(path: str, manifest: dict):
+    """Write a manifest atomically; clean up the temporary file on failure."""
+    directory = os.path.dirname(os.path.abspath(path))
+    fd = None
+    tmp_path = None
+    try:
+        fd, tmp_path = tempfile.mkstemp(
+            prefix=f".{os.path.basename(path)}.", suffix=".tmp", dir=directory,
+        )
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            fd = None
+            json.dump(manifest, handle, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+        tmp_path = None
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
 def create_snapshot(database: str, reason: str, now=None):
     """Back up the database and copy the .bak next to a manifest.
 
-    Raises on any failure; callers must not continue with the mutation.
+    Raises on any failure; callers must not continue with the mutation. No
+    partial snapshot (container .bak, host .bak, or manifest) is left behind
+    when the copy or manifest write fails.
     """
     if not db.valid_identifier(database):
         raise ValueError("Invalid database name.")
@@ -49,36 +81,43 @@ def create_snapshot(database: str, reason: str, now=None):
 
     db.backup_database(database, container_path, label)
     directory = snapshot_dir(database)
-    os.makedirs(directory, exist_ok=True)
     host_path = os.path.join(directory, filename)
-    docker_ops.copy_out_of_container(container_path, host_path)
+    manifest_path = host_path + ".json"
     try:
-        docker_ops.remove_in_container(container_path)
+        os.makedirs(directory, exist_ok=True)
+        docker_ops.copy_out_of_container(container_path, host_path)
+        size = os.path.getsize(host_path)
+        try:
+            catalog_type = db.guess_catalog_type(database)
+        except Exception:
+            catalog_type = None
+        manifest = {
+            "database": database,
+            "reason": reason,
+            "filename": filename,
+            "container_path": container_path,
+            "size_bytes": size,
+            "catalog_type": catalog_type,
+            "created_utc": (now or datetime.datetime.now(datetime.timezone.utc)).isoformat(),
+            "note": "COPY_ONLY backup of the disposable scratch database, taken "
+                    "before a batch mutation. Restore with RESTORE DATABASE ... "
+                    "FROM DISK if a change has to be undone.",
+        }
+        _write_manifest(manifest_path, manifest)
     except Exception:
-        # The host copy is the artifact that matters; a leftover .bak in the
-        # container is harmless.
-        pass
-
-    size = os.path.getsize(host_path)
-    try:
-        catalog_type = db.guess_catalog_type(database)
-    except Exception:
-        catalog_type = None
-    manifest = {
-        "database": database,
-        "reason": reason,
-        "filename": filename,
-        "container_path": container_path,
-        "size_bytes": size,
-        "catalog_type": catalog_type,
-        "created_utc": (now or datetime.datetime.now(datetime.timezone.utc)).isoformat(),
-        "note": "COPY_ONLY backup of the disposable scratch database, taken "
-                "before a batch mutation. Restore with RESTORE DATABASE ... "
-                "FROM DISK if a change has to be undone.",
-    }
-    manifest_path = os.path.join(directory, filename + ".json")
-    with open(manifest_path, "w", encoding="utf-8") as handle:
-        json.dump(manifest, handle, indent=2)
+        for path in (host_path, manifest_path):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        raise
+    finally:
+        try:
+            docker_ops.remove_in_container(container_path)
+        except Exception:
+            # The host copy is the artifact that matters; a leftover .bak in
+            # the container is harmless once the snapshot failed or finished.
+            pass
     return {"ok": True, "path": host_path, "filename": filename,
             "manifest": manifest_path, "size_bytes": size,
             "reason": reason, "created_utc": manifest["created_utc"]}

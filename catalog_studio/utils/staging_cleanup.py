@@ -204,21 +204,28 @@ def move_to_trash(upload_dir: str, names: list) -> dict:
 
 
 def purge_trash(upload_dir: str) -> dict:
-    """Permanently empty the staging trash. Returns {"purged": n, "bytes": x}."""
+    """Permanently empty the staging trash.
+
+    Returns {"purged": n, "bytes": x, "failed": [{"name", "error"}]}; failed
+    entries stay on disk and are reported so callers never claim success for
+    items that could not be removed.
+    """
     root = _canonical(upload_dir)
     trash_root = os.path.join(root, TRASH_DIR_NAME)
     real_trash = os.path.realpath(trash_root)
     if not os.path.isdir(real_trash):
-        return {"purged": 0, "bytes": 0}
+        return {"purged": 0, "bytes": 0, "failed": []}
     if os.path.commonpath([root, real_trash]) != root:
         raise StagingCleanupError("Trash directory is outside the staging area.")
     purged = 0
     total = 0
+    failed = []
     with os.scandir(real_trash) as it:
         for entry in list(it):
             real = os.path.realpath(entry.path)
             if os.path.commonpath([real_trash, real]) != real_trash:
                 logger.warning("staging cleanup: refusing to purge %s", entry.name)
+                failed.append({"name": entry.name, "error": "outside the trash directory"})
                 continue
             if entry.is_dir() and not entry.is_symlink():
                 for dirpath, _dn, fnames in os.walk(real):
@@ -227,17 +234,23 @@ def purge_trash(upload_dir: str) -> dict:
                             total += os.path.getsize(os.path.join(dirpath, fname))
                         except OSError:
                             pass
-                shutil_rmtree(real)
+                try:
+                    shutil_rmtree(real)
+                except OSError as exc:
+                    logger.warning("staging cleanup: could not purge %s: %s", entry.name, exc)
+                    failed.append({"name": entry.name, "error": str(exc)})
+                    continue
             else:
                 try:
                     total += os.path.getsize(real)
                     os.remove(real)
-                except OSError:
-                    logger.warning("staging cleanup: could not purge %s", entry.name)
+                except OSError as exc:
+                    logger.warning("staging cleanup: could not purge %s: %s", entry.name, exc)
+                    failed.append({"name": entry.name, "error": str(exc)})
                     continue
             purged += 1
     logger.info("staging cleanup: purged trash (removed %s entries, %.1f KiB)", purged, total / 1024.0)
-    return {"purged": purged, "bytes": total}
+    return {"purged": purged, "bytes": total, "failed": failed}
 
 
 def shutil_rmtree(path: str):
