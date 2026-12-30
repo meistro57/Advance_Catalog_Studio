@@ -342,13 +342,16 @@ def upload():
 
 @app.route("/attach", methods=["POST"])
 def attach():
-    base = request.form["base"]
-    mdf_filename = request.form["mdf"]
-    ldf_filename = request.form["ldf"]
+    base = request.form.get("base", "")
+    mdf_filename = request.form.get("mdf", "")
+    ldf_filename = request.form.get("ldf", "")
     db_name = request.form.get("db_name") or staging.suggest_db_name(base)
     as_version = int(request.form.get("as_version") or config.ADVANCE_STEEL_VERSION)
 
     try:
+        pair = staging.resolve_staged_pair(
+            config.UPLOAD_DIR, base, mdf_filename, ldf_filename
+        )
         if not db.valid_identifier(db_name):
             raise RuntimeError(
                 f"'{db_name}' isn't a valid database name — letters, numbers, "
@@ -361,15 +364,11 @@ def attach():
         # database at a time.
         container_mdf = f"{db_name}.mdf"
         container_ldf = f"{db_name}_log.ldf"
-        docker_ops.copy_into_container(
-            os.path.join(config.UPLOAD_DIR, mdf_filename), container_mdf
-        )
-        docker_ops.copy_into_container(
-            os.path.join(config.UPLOAD_DIR, ldf_filename), container_ldf
-        )
+        docker_ops.copy_into_container(pair["mdf_path"], container_mdf)
+        docker_ops.copy_into_container(pair["ldf_path"], container_ldf)
         db.attach_database(db_name, container_mdf, container_ldf)
         catalog_type = db.guess_catalog_type(db_name)
-        library = metadata.library_kind(mdf_filename) or ""
+        library = metadata.library_kind(pair["mdf"]) or ""
         metadata.set_meta(db_name, catalog_type=catalog_type, as_version=as_version,
                           library=library)
         message = f"Attached as database '{db_name}' (AS {as_version}, {catalog_type} catalog)."

@@ -142,7 +142,12 @@ transaction after taking a pre-change snapshot.
   `app._blocked_write()` then refuses every write route for that database
   (delivered libraries are read-only). Detach/export and all reads stay allowed.
 - `catalog_studio/utils/staging.py` — pairs `.mdf` with `_log.ldf` in uploads/,
-  suggests DB names from filenames, lists exports/.
+  suggests DB names from filenames, lists exports/, and provides
+  `resolve_staged_pair()` for the attach route (issue #26): the browser's
+  base/mdf/ldf selection is resolved against the top-level staging inventory
+  using `staging_cleanup.validate_name`/`safe_file_path`; missing, orphaned,
+  mismatched, non-regular, symlinked or escaping files are rejected before any
+  copy or SQL attach.
 - `catalog_studio/utils/staging_cleanup.py` — safe cleanup of the two runtime
   catalog folders (issue #3): the upload staging area (`UPLOAD_DIR`) and the
   finished-export folder (`EXPORT_DIR`). Strict path containment (plain basenames
@@ -436,7 +441,10 @@ RECOVERY_PENDING), then `CREATE DATABASE ... FOR ATTACH` (docker_ops +
 sidecar. Edit flows call
 `preview_*` functions to show samples/counts, then `apply_*` functions that
 repeat the same logic inside an explicit transaction
-(`autocommit=False` + `commit()`/`rollback()`).
+(`autocommit=False` + `commit()`/`rollback()`). The attach route first resolves
+the submitted pair against the canonical staged inventory via
+`staging.resolve_staged_pair()` and rejects untrusted selections before copying
+files into the container or calling `db.attach_database`.
 
 Two export paths: `/db/<db>/detach` runs `sp_detach_db` and ends the session;
 `/db/<db>/export-copy` uses `db.offline_database()` (ALTER DATABASE … SET

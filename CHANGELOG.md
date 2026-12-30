@@ -5,6 +5,10 @@ Versioning follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATC
 
 ## [Unreleased]
 
+### Fixed
+- **Attach trusted staged pairs only (`#26`)**: `/attach` now resolves the submitted base/MDF/LDF selection against the canonical server-side staging inventory using the staging containment rules, rejecting missing, stale, mismatched, symlinked, non-regular and path-escaping files before any file copy or SQL Server attach. Attach still honours CSRF, the SQL Server 2019 / file version 904 guard, delivered-library read-only protection and duplicate attachments under different database names.
+- **Safe startup defaults (`#25`)**: manual runs and the Compose host port default to loopback with the Flask debugger off, with explicit opt-in for LAN access and refusal of the interactive debugger on non-loopback binds.
+
 ### Added
 - **Self-contained Docker stack**: `Dockerfile`, `docker-compose.yml` and `.dockerignore` run the app alongside its own SQL Server 2019 on a private network; SQL Server's port is not published to the host and the app gets no Docker socket, disabling external database use. `CATALOG_STUDIO_LOCAL_SQL=1` switches `utils/docker_ops.py` to direct shared-volume file operations and a TCP reachability check, while host installs keep the existing Docker-CLI mode. Database connection settings and runtime paths are environment-overridable in `config.py`, and dashboard messages plus the snapshot restore plan adapt to local mode.
 

@@ -7,6 +7,8 @@ RECOVERY_PENDING ("Access is denied" on the mdf). No SQL Server here: the copy
 and attach calls are stubbed.
 """
 
+import pytest
+
 
 def _client_with_csrf():
     from app import app
@@ -14,6 +16,20 @@ def _client_with_csrf():
     with client.session_transaction() as sess:
         sess["_csrf"] = "tok"
     return client
+
+
+def _stage(upload_dir, base):
+    (upload_dir / f"{base}.mdf").write_bytes(b"mdf")
+    (upload_dir / f"{base}_log.ldf").write_bytes(b"ldf")
+
+
+@pytest.fixture()
+def upload_dir(monkeypatch, tmp_path):
+    import config
+    root = tmp_path / "uploads"
+    root.mkdir()
+    monkeypatch.setattr(config, "UPLOAD_DIR", str(root))
+    return root
 
 
 def _stub(monkeypatch, attached_names):
@@ -31,9 +47,10 @@ def _stub(monkeypatch, attached_names):
     return copies
 
 
-def test_attach_uses_the_database_name_for_the_container_files(monkeypatch):
+def test_attach_uses_the_database_name_for_the_container_files(monkeypatch, upload_dir):
     attached = []
     copies = _stub(monkeypatch, attached)
+    _stage(upload_dir, "Marks_6_-_Railing_Mp_is_Handrail")
     client = _client_with_csrf()
 
     resp = client.post("/attach", data={
@@ -49,9 +66,10 @@ def test_attach_uses_the_database_name_for_the_container_files(monkeypatch):
     assert [name for _src, name in copies] == ["marks_rail.mdf", "marks_rail_log.ldf"]
 
 
-def test_attaching_the_same_file_under_two_names_keeps_files_apart(monkeypatch):
+def test_attaching_the_same_file_under_two_names_keeps_files_apart(monkeypatch, upload_dir):
     attached = []
     _stub(monkeypatch, attached)
+    _stage(upload_dir, "Marks_6_-_Railing_Mp_is_Handrail")
     client = _client_with_csrf()
     form = {
         "csrf_token": "tok",
@@ -68,9 +86,10 @@ def test_attaching_the_same_file_under_two_names_keeps_files_apart(monkeypatch):
     assert len(set(mdf_names)) == 2
 
 
-def test_attach_refuses_an_unsafe_database_name(monkeypatch):
+def test_attach_refuses_an_unsafe_database_name(monkeypatch, upload_dir):
     attached = []
     _stub(monkeypatch, attached)
+    _stage(upload_dir, "SomeFile")
     client = _client_with_csrf()
 
     resp = client.post("/attach", data={

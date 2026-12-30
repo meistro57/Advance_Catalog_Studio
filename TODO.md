@@ -336,3 +336,8 @@ catalog file, operation, expected vs observed, screenshot/log, verdict.
   debugger off, explicit host/debug env overrides never enable the interactive
   debugger on a non-loopback bind, and the compose stack publishes port 5050 on
   loopback by default with explicit LAN opt-in documented.
+- [x] Trusted staged-pair validation on attach (issue #26): `/attach` resolves
+  the selected base/MDF/LDF against the canonical staging inventory, rejects
+  missing, stale, mismatched, symlinked, non-regular and path-escaping inputs
+  before copy or SQL attach, and keeps duplicate attachment, delivered-library
+  provenance, CSRF and the SQL Server 2019 / version 904 guard.

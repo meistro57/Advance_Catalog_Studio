@@ -76,8 +76,13 @@ def test_library_kind_recognises_the_astor_files():
     assert metadata.library_label("astordetailsbase").startswith("delivered")
 
 
-def test_attach_records_library_provenance(monkeypatch):
+def test_attach_records_library_provenance(monkeypatch, tmp_path):
     from app import app
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    (uploads / "AstorDetails.mdf").write_bytes(b"mdf")
+    (uploads / "AstorDetails_log.ldf").write_bytes(b"ldf")
+    monkeypatch.setattr("config.UPLOAD_DIR", str(uploads))
     stored = {}
     monkeypatch.setattr("utils.db.attach_database", lambda *a, **k: None)
     monkeypatch.setattr("utils.db.guess_catalog_type", lambda database: "drawing style")
