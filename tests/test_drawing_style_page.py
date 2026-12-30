@@ -140,6 +140,12 @@ def test_each_chain_figure_reads_only_its_own_inputs():
     assert 'id="chain-22001-1"' in html
 
 
+def test_detach_form_carries_a_csrf_token():
+    html = _render()
+    match = re.search(r'<form[^>]+action="/db/Demo/detach"[^>]*>(.*?)</form>', html, re.S)
+    assert match and 'name="csrf_token"' in match.group(1)
+
+
 def test_edit_links_return_to_the_dimensions_pane():
     html = _render()
     assert "/db/Demo/DetViewDimPointSelection/pt-500/edit?return_to=/db/Demo/drawing-style%23pane-dims-22001" in html

@@ -265,6 +265,7 @@
       </button>
     </form>
     <form method="post" action="/db/{{ database }}/detach" onsubmit="return confirm('Detach and export the mdf/ldf? Unsaved edits on this page will be lost.');">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button class="btn btn-sm btn-outline-danger">&#11015; Detach &amp; Export mdf/ldf</button>
     </form>
   </div>

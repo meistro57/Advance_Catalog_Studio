@@ -65,9 +65,13 @@ catalog file, operation, expected vs observed, screenshot/log, verdict.
   `AstorDetailsBase` values (geometric restrictions, object qualifiers, box
   modes, display types) with numbers. Only document a mapping that is read
   directly from the UI/build; never infer from ordering.
-- [ ] **A6 — Export/detach integrity.** Confirm the exported `.mdf`/`.ldf` pair
-  from the scratch container imports without the `ASSettings_User.xml` /
-  log-file problems described in the compaction request.
+- [!] **A6 — Export/detach integrity.** Automated SQL Server 2019
+  export-copy/detach round trip passed (`A6.11`: complete pair, version 904,
+  Windows paths, clean reattach/CHECKDB, unchanged source files, no workspace
+  side effects). Live Advance Steel 2026 import is blocked on a controlled AS
+  install: execute the numbered checklist in
+  `docs/a6-manual-verification.md` and record the result as A6.12 before
+  closing issue #30.
 - [ ] **A7 — DXF hand-edit diff against a real pair.** Generate a detail from a
   style, export DXF, hand-edit a copy, export again, and run both through
   `/detail-diff` with the style export. Confirm the AS layer/XData rule, the

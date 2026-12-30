@@ -462,12 +462,16 @@ Two export paths: `/db/<db>/detach` runs `sp_detach_db` and ends the session;
 `/db/<db>/export-copy` uses `db.offline_database()` (ALTER DATABASE … SET
 OFFLINE inside a context manager whose `finally` sets it ONLINE) so the copied
 pair is as clean as a detach while the database stays attached for the next
-edit. Both `docker cp` the files into `exports/` under `<db>.mdf` /
-`<db>_log.ldf`, overwriting the previous copy of the same name; export-copy then
-returns the **mdf alone** as an attachment (Advance Steel rebuilds the log), and
-a failure flashes and redirects back to the sending page. Both paths call
+edit. Both copy the files into `exports/` under `<db>.mdf` / `<db>_log.ldf`
+through temporary names and replace the matched pair only after both copies
+are present and non-empty, overwriting the previous pair of the same name;
+export-copy then returns the **mdf alone** as an attachment (Advance Steel
+rebuilds the log), and a failure flashes and redirects back to the sending
+page without touching the previous pair. Both paths call
 `db.ensure_windows_file_paths()` first: Advance Steel refuses a database whose
-recorded file paths are Linux paths.
+recorded file paths are Linux paths. Automated SQL Server 2019 round-trip
+evidence is `docs/verification-log.md` A6.11; the live Advance Steel import
+checklist is `docs/a6-manual-verification.md`.
 
 Also available per table: browse/filter/add/edit/duplicate/delete rows, and a
 database-wide find & replace over all text columns. Every POST that can write

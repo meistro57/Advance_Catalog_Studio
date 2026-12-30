@@ -107,7 +107,7 @@ def _stub_pipeline(monkeypatch, tmp_path, payload=(b"mdf-bytes", b"ldf-bytes")):
         yield
 
     def fake_copy(src, dest):
-        data = payload[0] if dest.endswith(".mdf") else payload[1]
+        data = payload[0] if src.endswith(".mdf") else payload[1]
         pathlib.Path(dest).write_bytes(data)
         copies.append((src, dest))
 
@@ -131,10 +131,14 @@ def test_export_copy_downloads_the_mdf_only(monkeypatch, tmp_path):
     assert 'attachment; filename=SomeDb.mdf' in resp.headers["Content-Disposition"]
     assert resp.data == b"mdf-bytes"
     assert offline_calls == ["SomeDb"]
-    assert copies == [
-        ("/var/opt/mssql/attach/SomeDb.mdf", str(tmp_path / "SomeDb.mdf")),
-        ("/var/opt/mssql/attach/SomeDb_log.ldf", str(tmp_path / "SomeDb_log.ldf")),
+    assert [src for src, _ in copies] == [
+        "/var/opt/mssql/attach/SomeDb.mdf",
+        "/var/opt/mssql/attach/SomeDb_log.ldf",
     ]
+    assert all(pathlib.Path(dest).name.startswith(".") for _, dest in copies)
+    assert (tmp_path / "SomeDb.mdf").read_bytes() == b"mdf-bytes"
+    assert (tmp_path / "SomeDb_log.ldf").read_bytes() == b"ldf-bytes"
+    assert not list(tmp_path.glob("*.tmp"))
 
 
 def test_export_copy_also_leaves_the_pair_in_exports(monkeypatch, tmp_path):
@@ -193,3 +197,80 @@ def test_export_copy_rejects_an_unsafe_database_name():
     client = _client_with_csrf()
     assert client.post("/db/bad%20name/export-copy",
                        data={"csrf_token": "tok"}).status_code in (302, 400, 404)
+
+
+def test_export_copy_keeps_the_previous_pair_when_a_half_fails(monkeypatch, tmp_path):
+    """Never replace just one half of the exported mdf/ldf pair."""
+    import contextlib
+
+    import app as app_module
+    from utils import db
+
+    (tmp_path / "SomeDb.mdf").write_bytes(b"old-mdf")
+    (tmp_path / "SomeDb_log.ldf").write_bytes(b"old-ldf")
+    monkeypatch.setattr(db, "ensure_windows_file_paths", lambda database: [])
+    monkeypatch.setattr(db, "get_physical_files", lambda database: {
+        "mdf": "/var/opt/mssql/attach/SomeDb.mdf",
+        "ldf": "/var/opt/mssql/attach/SomeDb_log.ldf",
+    })
+
+    @contextlib.contextmanager
+    def fake_offline(database):
+        yield
+
+    def fake_copy(src, dest):
+        if src.endswith(".mdf"):
+            pathlib.Path(dest).write_bytes(b"new-mdf")
+        else:
+            raise RuntimeError("log copy failed")
+
+    monkeypatch.setattr(db, "offline_database", fake_offline)
+    monkeypatch.setattr(app_module.docker_ops, "copy_out_of_container", fake_copy)
+    monkeypatch.setattr(app_module.config, "EXPORT_DIR", str(tmp_path))
+
+    resp = _client_with_csrf().post("/db/SomeDb/export-copy",
+                                    data={"csrf_token": "tok"})
+    assert resp.status_code == 302
+    assert (tmp_path / "SomeDb.mdf").read_bytes() == b"old-mdf"
+    assert (tmp_path / "SomeDb_log.ldf").read_bytes() == b"old-ldf"
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_export_copy_rejects_an_empty_half(monkeypatch, tmp_path):
+    (tmp_path / "SomeDb.mdf").write_bytes(b"old-mdf")
+    (tmp_path / "SomeDb_log.ldf").write_bytes(b"old-ldf")
+    _stub_pipeline(monkeypatch, tmp_path, payload=(b"new-mdf", b""))
+
+    resp = _client_with_csrf().post("/db/SomeDb/export-copy",
+                                    data={"csrf_token": "tok"})
+    assert resp.status_code == 302
+    assert (tmp_path / "SomeDb.mdf").read_bytes() == b"old-mdf"
+    assert (tmp_path / "SomeDb_log.ldf").read_bytes() == b"old-ldf"
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_detach_exports_the_complete_pair(monkeypatch, tmp_path):
+    import app as app_module
+    from utils import db
+
+    detached = []
+    monkeypatch.setattr(app_module.metadata, "get", lambda database: {})
+    monkeypatch.setattr(db, "ensure_windows_file_paths", lambda database: [])
+    monkeypatch.setattr(db, "get_physical_files", lambda database: {
+        "mdf": "/var/opt/mssql/attach/SomeDb.mdf",
+        "ldf": "/var/opt/mssql/attach/SomeDb_log.ldf",
+    })
+    monkeypatch.setattr(db, "detach_database", lambda database: detached.append(database))
+
+    def fake_copy(src, dest):
+        pathlib.Path(dest).write_bytes(b"mdf" if src.endswith(".mdf") else b"ldf")
+
+    monkeypatch.setattr(app_module.docker_ops, "copy_out_of_container", fake_copy)
+    monkeypatch.setattr(app_module.config, "EXPORT_DIR", str(tmp_path))
+
+    resp = _client_with_csrf().post("/db/SomeDb/detach", data={"csrf_token": "tok"})
+    assert resp.status_code == 302
+    assert detached == ["SomeDb"]
+    assert (tmp_path / "SomeDb.mdf").read_bytes() == b"mdf"
+    assert (tmp_path / "SomeDb_log.ldf").read_bytes() == b"ldf"
+    assert not list(tmp_path.glob("*.tmp"))

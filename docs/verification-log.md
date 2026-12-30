@@ -38,7 +38,7 @@ Each entry records:
 | A3 | Shear-stud clone round trip and `ConnectorRelations.Key` | **pass** across metric (`Nelson H4L`) and imperial (`Nelson H4L-Inch`) AS 2026 exports + SQL Server 2019 round trip (A3.1) |
 | A4 | Drawing-style edit round trip (same-name import) | not started |
 | A5 | `AstorDetailsBase` enum labels in the AS UI | **pass** for dimension point selection, direction, and strategy types via `AstorDetails.mdf` (A5.2) |
-| A6 | Exported `.mdf` / `.ldf` pair imports cleanly | **pass** with Windows-form file paths (A6.10); confirm with an edited export through the app |
+| A6 | Exported `.mdf` / `.ldf` pair imports cleanly | **blocked** on live Advance Steel 2026 import; automated SQL Server 2019 export/detach round trip passed (A6.11); checklist in `docs/a6-manual-verification.md` |
 | A7 | DXF hand-edit diff against a real before/after pair | not started; parser and diff are covered by synthetic fixtures only |
 
 ## Known results
@@ -449,6 +449,105 @@ attach/detach cycle was enough to be refused.)
   Checked live: a new attach stores `C:\...`, an old-style database is re-homed
   and stays online, both survive detach.
 - Unblocks: A6 once an *edited* export made through the app imports.
+
+### A6.11 — Automated SQL Server 2019 export/detach round trip and pair integrity
+
+- Date / operator: 2026-12-30 / automated verification run (Crush) on the
+  local scratch container; live Advance Steel 2026 import not executed.
+- AS build: **not run**. Target: Advance Steel 2026 (file version **904**).
+  Scratch SQL: Microsoft SQL Server 2019 (RTM-CU32-GDR) 15.0.4500.2 (X64),
+  server file version **904**.
+- File(s): `samples/A325TC.mdf` (`sha256:
+  84d593d9ad4a05945d223689e7bd8d7b4c3e8a5f6cfed1895fff38d390a8e8be`,
+  4,390,912 bytes) and `samples/A325TC_log.ldf` (`sha256:
+  55a8b88e659dfda5f78e630b2d70e4bd83f91d904d9fc052136eb7ff3df3b38f`,
+  1,572,864 bytes), copied as disposable scratch files
+  `A6ScratchVerify.mdf` / `A6ScratchVerify_log.ldf`; reattach checks used
+  `A6ReattachVerify`. All scratch databases/files were removed afterwards.
+- Operation: preflight `db.require_as_compatible`; attach the scratch copy;
+  snapshot all 10 table row counts/`CHECKSUM_AGG(BINARY_CHECKSUM(*))`; edit
+  `BoltsDiameters.RunName` for key 12.7 from `' 1/2 inch'` to
+  `' 1/2 inch A6-VERIFY'`; POST `/db/A6ScratchVerify/export-copy` with CSRF;
+  copy the exported pair back into the container and reattach it as
+  `A6ReattachVerify`; POST `/db/A6ScratchVerify/detach` with CSRF; copy that
+  pair back and reattach again. Both reattached databases were checked with
+  `DBCC CHECKDB (...) WITH NO_INFOMSGS, ALL_ERRORMSGS`.
+- Expected: both exported files present and non-empty, file version 904,
+  Windows-form stored paths, pair attaches cleanly as the same database with
+  identical edited table contents, source files unchanged, existing attached
+  databases and exports untouched.
+- Observed:
+  - **Preflight:** `require_as_compatible` returned `{'server': 904,
+    'file': 904}`. Attached scratch catalog was `bolt`, 10 tables
+    (`BoltsDiameters` 9, `BoltsDistances` 27, `ScrewNew` 27, `SetBolts` 320,
+    `SetNutsBolts` 27, `SetOfBolts` 27, `Sets` 3, `Sources` 3, `Standard` 1,
+    `StrengthClass` 1), compatibility level 120, `ONLINE`, selected files at
+    `C:\var\opt\mssql\attach\A6ScratchVerify.mdf` and
+    `A6ScratchVerify_log.ldf`. Baseline `DBCC CHECKDB` executed without errors.
+  - **Export a copy (POST with CSRF):** HTTP 200,
+    `Content-Disposition: attachment; filename=A6ScratchVerify.mdf`; the
+    downloaded mdf bytes equalled the exported mdf. Both files were present in
+    `exports/` (mdf 4,390,912 bytes, `sha256:
+    4048a4de4d33a87edec6e564faa3f603f9c1709deb452c47347d2a07466bbb3c`;
+    ldf 1,572,864 bytes, `sha256:
+    d2b96acce220d4cc2a3827b34399eaa0a944933d87a4cea234e0a69b810e6541`),
+    with no `.tmp` leftovers. The database remained attached/online and its
+    edited table checksums were unchanged. Exported mdf file version was
+    **904**. `DBCC CHECKPRIMARYFILE(..., 3)` listed both files from the same
+    primary file with logical names `ExportBolts` / `ExportBolts_log` and
+    Windows paths `C:\var\opt\mssql\attach\A6ScratchVerify.mdf` /
+    `A6ScratchVerify_log.ldf`. Reattaching the exported pair as
+    `A6ReattachVerify` succeeded `ONLINE` at compatibility 120; all 10 table
+    row counts/checksums matched the edited scratch database (including
+    `' 1/2 inch A6-VERIFY'`) and `DBCC CHECKDB` executed without errors.
+  - **Detach & Export (POST with CSRF):** HTTP 302; `A6ScratchVerify` was no
+    longer attached. Both files were present in `exports/` (mdf 4,390,912
+    bytes, `sha256:
+    b4fdd6e269559c9d86930577e36d08957287095f9c379b8c1b685926cf22dcea`;
+    ldf 1,572,864 bytes, `sha256:
+    11537fe7bc3d64d604128f968ced60f5843f155dfb8a53cd8b9eaa5522601bc9`),
+    with no `.tmp` leftovers; the container copies remained on disk. Exported
+    mdf file version was **904**; reattaching the detached pair succeeded and
+    matched every edited table checksum, with `DBCC CHECKDB` clean.
+  - **Source/workspace integrity:** source `samples/A325TC*` SHA-256 values
+    were identical before and after both exports. The attached database list
+    before and after was identical (7 pre-existing databases untouched), no
+    scratch files/databases were left behind, and `catalog_studio/exports/`
+    contents were not touched (the test used a temporary export directory).
+  - **Audit fixes (with tests):** the drawing-style editor's Detach & Export
+    form was missing its hidden `csrf_token` and would always fail the central
+    CSRF guard; it now carries the token. Export a copy / Detach & Export now
+    write both halves to temporary names, verify both are present and
+    non-empty, then replace the matched pair; a failed or empty half leaves the
+    previous exported pair untouched (`tests/test_export_copy.py`).
+  - **Historical problems investigated:**
+    - Log-file reports: A6.5/A6.6 showed the SQL Server 2019 container
+      rewrites `.ldf` files to 4 KB sectors and Advance Steel rebuilds the log
+      from the `.mdf`, so the log itself is not the importer's refusal cause.
+      Autodesk's KB for *"Source database is older than Release 5.1!"* also
+      lists **temporary files left from a previous import attempt** in the
+      database folder as a cause; delete those AS-created leftovers before
+      retrying. The new pair writer prevents a mixed old/new half in
+      `exports/`, and the manual checklist keeps the matched pair together.
+    - `ASSettings_User.xml` reports: this is Advance Steel's user-settings XML
+      at `C:\ProgramData\Autodesk\Advance Steel 2026\<language>\ASSettings_User.xml`
+      (for example `...\USA\`), not catalog data. Autodesk KB documents an
+      invalid state after a crash causing Advance Steel to hang or Management
+      Tools not to open; recovery is to close Advance Steel, rename/delete
+      `ASSettings_User.xml`, and restart Advance Steel so it recreates defaults.
+      Catalog Studio never writes this file; it cannot be reproduced without
+      an Advance Steel install and is covered in the manual checklist.
+- Evidence: values above from the local scratch SQL Server 2019 run on
+  2026-12-30; tests in `tests/test_export_copy.py` and
+  `tests/test_drawing_style_page.py`; manual procedure in
+  `docs/a6-manual-verification.md`.
+- Verdict: **pass** for the automated SQL Server 2019 export/detach portion;
+  **blocked / inconclusive** for live Advance Steel 2026 import (not
+  executed). An SQL Server attach/reattach is not evidence of an Advance Steel
+  import.
+- Unblocks: nothing final for A6; confirms exported pair completeness,
+  version 904, Windows paths, pair association and source integrity at the SQL
+  level. Issue #30 stays open pending Mark's manual Advance Steel 2026 test.
 
 ### A7 — DXF hand-edit diff against a real before/after pair
 

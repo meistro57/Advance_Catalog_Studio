@@ -1455,6 +1455,38 @@ def find_replace(database):
     )
 
 
+def _export_pair(database, files, mdf_name, ldf_name):
+    """Copy both halves into ``exports/`` as one matched pair.
+
+    Both copies land in temporary names beside their destinations first; the
+    final ``.mdf`` and ``_log.ldf`` are replaced only after both copies are
+    present and non-empty. A failed or empty copy therefore never leaves a
+    new mdf beside an older ldf (or the reverse) in ``exports/``.
+    """
+    export_dir = config.EXPORT_DIR
+    os.makedirs(export_dir, exist_ok=True)
+    suffix = secrets.token_hex(6)
+    tmp_mdf = os.path.join(export_dir, f".{mdf_name}.{suffix}.tmp")
+    tmp_ldf = os.path.join(export_dir, f".{ldf_name}.{suffix}.tmp")
+    try:
+        docker_ops.copy_out_of_container(files["mdf"], tmp_mdf)
+        docker_ops.copy_out_of_container(files["ldf"], tmp_ldf)
+        for path, label in ((tmp_mdf, "mdf"), (tmp_ldf, "ldf")):
+            if not os.path.isfile(path) or os.path.getsize(path) == 0:
+                raise RuntimeError(
+                    f"The exported {label} for '{database}' is missing or empty."
+                )
+        os.replace(tmp_mdf, os.path.join(export_dir, mdf_name))
+        os.replace(tmp_ldf, os.path.join(export_dir, ldf_name))
+    except Exception:
+        for path in (tmp_mdf, tmp_ldf):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        raise
+
+
 @app.route("/db/<database>/export-copy", methods=["POST"])
 def export_copy(database):
     """Write the mdf/ldf into exports/ and send the mdf to the browser.
@@ -1477,12 +1509,7 @@ def export_copy(database):
         mdf_name = f"{database}.mdf"
         ldf_name = f"{database}_log.ldf"
         with db.offline_database(database):
-            docker_ops.copy_out_of_container(
-                files["mdf"], os.path.join(config.EXPORT_DIR, mdf_name)
-            )
-            docker_ops.copy_out_of_container(
-                files["ldf"], os.path.join(config.EXPORT_DIR, ldf_name)
-            )
+            _export_pair(database, files, mdf_name, ldf_name)
     except Exception as e:
         flash(f"Export failed: {e}", "danger")
         target = request.form.get("return_to", "")
@@ -1512,12 +1539,7 @@ def detach(database):
         if not files.get("mdf") or not files.get("ldf"):
             raise RuntimeError(f"Couldn't find the physical mdf/ldf for '{database}'.")
         db.detach_database(database)
-        docker_ops.copy_out_of_container(
-            files["mdf"], os.path.join(config.EXPORT_DIR, mdf_filename)
-        )
-        docker_ops.copy_out_of_container(
-            files["ldf"], os.path.join(config.EXPORT_DIR, ldf_filename)
-        )
+        _export_pair(database, files, mdf_filename, ldf_filename)
         as_version = db_meta.get("as_version", config.ADVANCE_STEEL_VERSION)
         flash(
             f"Detached and exported '{database}' (targeting AS {as_version}) — "
