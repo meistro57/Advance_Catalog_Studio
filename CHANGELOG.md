@@ -6,6 +6,7 @@ Versioning follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATC
 ## [Unreleased]
 
 ### Fixed
+- **Runtime metadata sidecar is atomic and fails closed (`#27`)**: `catalog_studio/catalog_metadata.json` is now git-ignored/untracked runtime state written through a same-directory temp file with flush/fsync and atomic replace (temp cleanup on failure, lock preserved). Ordinary catalogs omit the `library` key, reused names clear stale library flags before attach/create, and missing/corrupt/incomplete metadata blocks writes instead of bypassing delivered-library protection. A metadata save failure after SQL Server attachment rolls the attachment back (detached) and reports the outcome.
 - **Attach trusted staged pairs only (`#26`)**: `/attach` now resolves the submitted base/MDF/LDF selection against the canonical server-side staging inventory using the staging containment rules, rejecting missing, stale, mismatched, symlinked, non-regular and path-escaping files before any file copy or SQL Server attach. Attach still honours CSRF, the SQL Server 2019 / file version 904 guard, delivered-library read-only protection and duplicate attachments under different database names.
 - **Safe startup defaults (`#25`)**: manual runs and the Compose host port default to loopback with the Flask debugger off, with explicit opt-in for LAN access and refusal of the interactive debugger on non-loopback binds.
 

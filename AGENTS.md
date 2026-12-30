@@ -135,12 +135,20 @@ transaction after taking a pre-change snapshot.
   `chown mssql:mssql` fails there.
 - `catalog_studio/utils/metadata.py` — per-database `catalog_type`, `library` and
   `as_version`, stored in a local JSON sidecar
-  (`catalog_studio/catalog_metadata.json`), deliberately **not** written into
-  the mdf (extra tables would break Advance Steel import). `library_kind()`
+  (`catalog_studio/catalog_metadata.json`, **git-ignored runtime state**,
+  deliberately **not** written into the mdf because extra tables would break
+  Advance Steel import). Writes use a same-directory temp file + flush/fsync +
+  `os.replace` under the existing lock, clean up the temp file on failure, omit
+  the `library` key for ordinary catalogs and clear stale entries before a
+  reused name is attached/created (`prepare_database`). `library_kind()`
   recognises an attachment made from `AstorDetails` / `AstorDetailsBase` /
-  `AstorAddIn` / `AstorBase` / `AstorSettings` and the attach route stores it;
-  `app._blocked_write()` then refuses every write route for that database
-  (delivered libraries are read-only). Detach/export and all reads stay allowed.
+  `AstorAddIn` / `AstorBase` / `AstorSettings`; `metadata.block_reason()` and
+  `app._blocked_write()` refuse every write when the sidecar is missing,
+  unreadable/malformed or lacks the database entry, or when the library flag is
+  set (delivered libraries are read-only). Detach/export and all reads stay
+  allowed. The attach route preflights metadata before copying/attaching and
+  detaches the new SQL database if metadata persistence fails afterwards; a
+  failed rollback leaves an explicit in-process write block.
 - `catalog_studio/utils/staging.py` — pairs `.mdf` with `_log.ldf` in uploads/,
   suggests DB names from filenames, lists exports/, and provides
   `resolve_staged_pair()` for the attach route (issue #26): the browser's
@@ -726,6 +734,8 @@ dimension logic of its own.
   hosts). Compose uses the same entry point, binds `0.0.0.0` inside the app
   container, and publishes the host port on `127.0.0.1` unless
   `CATALOG_STUDIO_BIND_ADDRESS` is overridden.
-- Editing `catalog_metadata.json` while the app runs: writes are guarded by a
-  process-local lock only, so don't hand-edit it mid-session.
+- Editing `catalog_metadata.json` while the app runs: writes are atomic and
+  guarded by a process-local lock only; missing/corrupt metadata blocks all
+  writes (read-only library protection fails closed), so restore the sidecar or
+  reattach the catalog instead of hand-editing mid-session.
 - `MAX_CONTENT_LENGTH` is 500 MB; catalogs can approach that.

@@ -2,7 +2,13 @@
 or delete swaps one rules block instead of reloading the page. These tests
 pin the fragment contract (and the plain-form fallback)."""
 
+import pytest
 from flask import render_template
+
+
+@pytest.fixture(autouse=True)
+def _allow_metadata_writes(monkeypatch):
+    monkeypatch.setattr("utils.metadata.block_reason", lambda database: None)
 
 
 def _item(order, key=22001, **overrides):

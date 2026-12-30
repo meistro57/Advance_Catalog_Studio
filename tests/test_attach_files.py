@@ -29,6 +29,7 @@ def upload_dir(monkeypatch, tmp_path):
     root = tmp_path / "uploads"
     root.mkdir()
     monkeypatch.setattr(config, "UPLOAD_DIR", str(root))
+    monkeypatch.setattr(config, "METADATA_FILE", str(tmp_path / "catalog_metadata.json"))
     return root
 
 

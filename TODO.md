@@ -240,11 +240,13 @@ catalog file, operation, expected vs observed, screenshot/log, verdict.
 
 ## H. Housekeeping
 
-- [ ] **H1 — Metadata sidecar.** `catalog_studio/catalog_metadata.json` is dirty
-  from live attaches (`Mark_Column`, `HILTI_HY_200`); decide whether the file is
-  runtime state (git-ignore it) or committed examples. It now also carries the
-  `library` flag that makes delivered Astor* attachments read-only, so a stale
-  entry can silently block (or unblock) writes — worth settling.
+- [x] **H1 — Metadata sidecar.** `catalog_studio/catalog_metadata.json` is now
+  git-ignored/untracked runtime state (existing local copies are preserved) and
+  is written atomically via same-directory temp + fsync + replace under the
+  existing lock. Ordinary catalogs omit the `library` key, reused attach/create
+  names clear stale library entries, and missing/corrupt/incomplete metadata
+  fails closed for all writes. A metadata failure after SQL attach rolls the
+  attach back (detached) or marks the database write-blocked if rollback fails.
 - [ ] **H2 — Reference PDFs.** `docs/references/` holds the Autodesk guides and
   is git-ignored; keep a one-line note in the docs on what each is used for.
 - [ ] **H3 — Test gaps.** No automated coverage for: `add-diameter` apply,
@@ -341,3 +343,9 @@ catalog file, operation, expected vs observed, screenshot/log, verdict.
   missing, stale, mismatched, symlinked, non-regular and path-escaping inputs
   before copy or SQL attach, and keeps duplicate attachment, delivered-library
   provenance, CSRF and the SQL Server 2019 / version 904 guard.
+- [x] Runtime metadata sidecar hardenings (issue #27, H1): untracked and
+  git-ignored without deleting local metadata; atomic same-directory temp
+  write/flush/replace with cleanup and lock preserved; ordinary catalogs omit
+  empty library flags; reused names clear stale entries before attach/create;
+  missing/corrupt/incomplete metadata blocks writes; post-SQL attach metadata
+  failures roll back the attachment or record an explicit write block (618 tests).

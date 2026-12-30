@@ -83,6 +83,7 @@ def test_attach_records_library_provenance(monkeypatch, tmp_path):
     (uploads / "AstorDetails.mdf").write_bytes(b"mdf")
     (uploads / "AstorDetails_log.ldf").write_bytes(b"ldf")
     monkeypatch.setattr("config.UPLOAD_DIR", str(uploads))
+    monkeypatch.setattr("config.METADATA_FILE", str(tmp_path / "catalog_metadata.json"))
     stored = {}
     monkeypatch.setattr("utils.db.attach_database", lambda *a, **k: None)
     monkeypatch.setattr("utils.db.guess_catalog_type", lambda database: "drawing style")
@@ -99,12 +100,15 @@ def test_attach_records_library_provenance(monkeypatch, tmp_path):
     assert stored["library"] == "astordetails"
 
 
-def test_delivered_library_blocks_batch_writes(monkeypatch):
+def test_delivered_library_blocks_batch_writes(monkeypatch, tmp_path):
     from app import app
 
     applied = []
-    monkeypatch.setattr("utils.metadata.get",
-                        lambda database: {"library": "astordetails", "catalog_type": "bolt"})
+    meta_path = tmp_path / "catalog_metadata.json"
+    meta_path.write_text(json.dumps({
+        "AstorDetails": {"library": "astordetails", "catalog_type": "bolt"},
+    }))
+    monkeypatch.setattr("config.METADATA_FILE", str(meta_path))
     monkeypatch.setattr("utils.db.guess_catalog_type", lambda database: "bolt")
     monkeypatch.setattr("utils.db.get_catalog_diameters", lambda database: [])
     monkeypatch.setattr("utils.snapshots.create_snapshot",
@@ -121,11 +125,14 @@ def test_delivered_library_blocks_batch_writes(monkeypatch):
     assert applied == []
 
 
-def test_delivered_library_blocks_row_deletes(monkeypatch):
+def test_delivered_library_blocks_row_deletes(monkeypatch, tmp_path):
     from app import app
     deleted = []
-    monkeypatch.setattr("utils.metadata.get",
-                        lambda database: {"library": "astorbase"})
+    meta_path = tmp_path / "catalog_metadata.json"
+    meta_path.write_text(json.dumps({
+        "AstorBase": {"library": "astorbase"},
+    }))
+    monkeypatch.setattr("config.METADATA_FILE", str(meta_path))
     monkeypatch.setattr("utils.db.delete_row",
                         lambda *a, **k: deleted.append(a))
 
@@ -134,10 +141,13 @@ def test_delivered_library_blocks_row_deletes(monkeypatch):
     assert deleted == []
 
 
-def test_delivered_library_allows_reads_and_export(monkeypatch):
+def test_delivered_library_allows_reads_and_export(monkeypatch, tmp_path):
     from app import app
-    monkeypatch.setattr("utils.metadata.get",
-                        lambda database: {"library": "astordetails"})
+    meta_path = tmp_path / "catalog_metadata.json"
+    meta_path.write_text(json.dumps({
+        "AstorDetails": {"library": "astordetails"},
+    }))
+    monkeypatch.setattr("config.METADATA_FILE", str(meta_path))
     monkeypatch.setattr("utils.db.list_tables", lambda database: ["DetStyle"])
     monkeypatch.setattr("utils.db.get_row_count", lambda database, table: 0)
     monkeypatch.setattr("utils.db.guess_catalog_type", lambda database: "drawing style")

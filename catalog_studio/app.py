@@ -5,6 +5,7 @@ import io
 import json
 import os
 import secrets
+import threading
 
 from flask import (
     Flask, render_template, request, redirect, url_for, flash, send_from_directory,
@@ -48,17 +49,31 @@ def _csrf_valid() -> bool:
     return bool(session.get("_csrf")) and request.form.get("csrf_token", "") == session["_csrf"]
 
 
+_UNSAFE_DATABASES = {}
+_UNSAFE_LOCK = threading.Lock()
+
+
+def _mark_database_unsafe(database, reason):
+    with _UNSAFE_LOCK:
+        _UNSAFE_DATABASES[database] = reason
+
+
+def _clear_database_unsafe(database):
+    with _UNSAFE_LOCK:
+        _UNSAFE_DATABASES.pop(database, None)
+
+
+def _unsafe_database_reason(database):
+    with _UNSAFE_LOCK:
+        return _UNSAFE_DATABASES.get(database)
+
+
 def _library_block(database):
-    """Reason when this attachment came from a delivered Advance Steel library."""
-    library = metadata.get(database).get("library")
-    if not library:
-        return None
-    label = metadata.library_label(library) or f"{library}.mdf"
-    return (
-        f"'{database}' was attached from a delivered Advance Steel library ({label}). "
-        f"Catalog Studio keeps that copy read-only; attach a copy under a new name "
-        f"to edit it."
-    )
+    """Reason when writes must stay blocked (library or untrusted metadata)."""
+    unsafe = _unsafe_database_reason(database)
+    if unsafe:
+        return unsafe
+    return metadata.block_reason(database)
 
 
 def _blocked_write(database):
@@ -348,6 +363,7 @@ def attach():
     db_name = request.form.get("db_name") or staging.suggest_db_name(base)
     as_version = int(request.form.get("as_version") or config.ADVANCE_STEEL_VERSION)
 
+    attached = False
     try:
         pair = staging.resolve_staged_pair(
             config.UPLOAD_DIR, base, mdf_filename, ldf_filename
@@ -357,6 +373,9 @@ def attach():
                 f"'{db_name}' isn't a valid database name — letters, numbers, "
                 f"and underscores only (no spaces or hyphens)."
             )
+        # Clear any stale metadata for a reused name and prove the sidecar is
+        # writable before touching the container or SQL Server.
+        metadata.prepare_database(db_name)
         # Copy into the container under the DATABASE name, never the uploaded
         # file name: attaching the same upload twice under two names used to
         # point both databases at one physical mdf, which SQL Server then refuses
@@ -367,10 +386,12 @@ def attach():
         docker_ops.copy_into_container(pair["mdf_path"], container_mdf)
         docker_ops.copy_into_container(pair["ldf_path"], container_ldf)
         db.attach_database(db_name, container_mdf, container_ldf)
+        attached = True
         catalog_type = db.guess_catalog_type(db_name)
-        library = metadata.library_kind(pair["mdf"]) or ""
+        library = metadata.library_kind(pair["mdf"]) or None
         metadata.set_meta(db_name, catalog_type=catalog_type, as_version=as_version,
                           library=library)
+        _clear_database_unsafe(db_name)
         message = f"Attached as database '{db_name}' (AS {as_version}, {catalog_type} catalog)."
         if library:
             message += (f" It came from a delivered Advance Steel library"
@@ -378,7 +399,27 @@ def attach():
                         f" read-only in Catalog Studio.")
         flash(message, "success")
     except Exception as e:
-        flash(f"Attach failed: {e}", "danger")
+        if attached:
+            try:
+                db.detach_database(db_name)
+            except Exception as rollback_error:
+                reason = (
+                    f"'{db_name}' was attached by SQL Server, but Catalog Studio "
+                    f"could not record or roll back its metadata ({e}); automatic "
+                    f"detach also failed ({rollback_error}). Writes are blocked; "
+                    "detach or remove the database manually before retrying."
+                )
+                _mark_database_unsafe(db_name, reason)
+                flash(reason, "danger")
+            else:
+                flash(
+                    f"Attach failed after SQL Server attached '{db_name}': {e}. "
+                    "The attachment was rolled back (detached) because its metadata "
+                    "could not be saved.",
+                    "danger",
+                )
+        else:
+            flash(f"Attach failed: {e}", "danger")
 
     return redirect(url_for("index"))
 
@@ -404,10 +445,13 @@ def create_catalog():
     template = CATALOG_TEMPLATES[catalog_type]
 
     try:
+        metadata.prepare_database(db_name)
         db.create_empty_database(db_name)
         db.run_script(db_name, template["tables"])
         db.run_script(db_name, template["seed"])
-        metadata.set_meta(db_name, catalog_type=catalog_type, as_version=as_version)
+        metadata.set_meta(db_name, catalog_type=catalog_type, as_version=as_version,
+                          library=None)
+        _clear_database_unsafe(db_name)
         flash(
             f"Created '{db_name}' as a new {template['label']} (AS {as_version}), "
             f"seeded with baseline lookup data.",

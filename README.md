@@ -650,7 +650,7 @@ Advance_Catalog_Studio/
 │       ├── health.py          # Cross-type read-only health report
 │       ├── db.py               # SQL inspection, composite-key-safe row ops, catalog operations
 │       ├── docker_ops.py       # File transfer to/from scratch SQL Server
-│       ├── metadata.py         # Catalog type/version metadata
+│       ├── metadata.py         # Atomic runtime metadata sidecar (git-ignored)
 │       ├── schema_templates.py # New bolt and anchor database templates
 │       ├── staging.py          # Upload/export file pairing
 │       └── staging_cleanup.py  # Safe removal of staged uploads
@@ -745,6 +745,7 @@ These are planned features, not claims about the current release. Development wi
 - The drawing-style usage page only reads. Purging orphan rows, deduplicating records with key remapping, cloning style branches and compacting/shrinking the database are **not** implemented: those write paths have not been round-trip verified, and deleting the `_log.ldf` would break the `.mdf` / `.ldf` pair Advance Steel imports.
 - If detaching a database fails, Catalog Studio restores it to multi-user mode so it can still be reconnected. A database stuck in `RECOVERY_PENDING` ("Access is denied" on its files) can neither be detached nor brought online: restart the container, and if it survives that, `DROP DATABASE` it and re-attach from its own `.mdf` / `.ldf` copy. Each database now gets its own files (`<db>.mdf` / `<db>_log.ldf`), so two databases can no longer share one `mdf` — the cause of that state.
 - Databases attached from a delivered Advance Steel library file (`AstorDetails.mdf`, `AstorBase.mdf`, `AstorAddIn.mdf`, `AstorSettings.mdf`) are recorded as such and kept **read-only**: every write route refuses them with an explanation. Attach a copy under a new database name to edit it.
+- Catalog type/version and delivered-library provenance live in the runtime sidecar `catalog_studio/catalog_metadata.json` (git-ignored; written atomically). If the sidecar is missing, corrupt/unreadable, or has no entry for a database, every write route fails closed until the sidecar is restored or the catalog is reattached; reads, detach and export remain available. Ordinary catalogs omit the `library` flag, and reattaching/creating under a reused name clears any stale library entry. If metadata cannot be saved after SQL Server attaches a catalog, the attachment is rolled back (detached).
 - Attaching validates the selected staged pair against the server-side staging inventory (plain basenames, matching MDF/LDF base, regular non-symlink files inside `catalog_studio/uploads/`) before copying files into SQL Server. Two attachments can still use the same staged pair under different database names.
 - Every request that can change something (uploads, attach, create, detach, diameter clone/removal, find & replace, row CRUD, style edits, deep-copy rename, snapshot pruning) requires a session CSRF token; the central guard and the full route list are in `docs/csrf-audit.md`.
 - Snapshot pruning is manual and keeps the newest five by default; restoring a snapshot is a documented `docker cp` + `RESTORE DATABASE ... WITH REPLACE` step, never automatic.

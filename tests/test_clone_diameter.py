@@ -319,6 +319,7 @@ def test_remove_diameter_route_preview_and_apply(monkeypatch):
         {"key": 19.05, "run_name": " 3/4 inch", "token": "3/4", "total_related": 12, "is_orphan": False},
     ])
     monkeypatch.setattr("utils.metadata.get", lambda database: {"catalog_type": "bolt"})
+    monkeypatch.setattr("utils.metadata.block_reason", lambda database: None)
     monkeypatch.setattr(
         "utils.snapshots.create_snapshot",
         lambda database, reason: snapshots_taken.append((database, reason)) or {"filename": "snap.bak"},
@@ -359,6 +360,7 @@ def test_remove_diameter_route_aborts_if_snapshot_fails(monkeypatch):
     })
     monkeypatch.setattr(db, "apply_remove_diameter", lambda *a, **k: applied.append(True))
     monkeypatch.setattr("utils.metadata.get", lambda database: {"catalog_type": "bolt"})
+    monkeypatch.setattr("utils.metadata.block_reason", lambda database: None)
 
     def fail_snap(database, reason):
         raise RuntimeError("disk full")

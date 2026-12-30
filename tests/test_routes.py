@@ -275,6 +275,7 @@ def test_shear_stud_clone_preview_uses_requested_units(monkeypatch):
 
 def test_shear_stud_clone_apply_creates_snapshot_and_applies(monkeypatch):
     from app import app
+    monkeypatch.setattr("utils.metadata.block_reason", lambda database: None)
     monkeypatch.setattr("utils.db.guess_catalog_type", lambda database: "shear stud")
     monkeypatch.setattr("utils.shear_studs.get_browser_model",
                         lambda database: _fake_shear_stud_model())
@@ -321,6 +322,7 @@ def test_shear_stud_clone_apply_creates_snapshot_and_applies(monkeypatch):
 
 def test_shear_stud_clone_apply_aborts_when_snapshot_fails(monkeypatch):
     from app import app
+    monkeypatch.setattr("utils.metadata.block_reason", lambda database: None)
     monkeypatch.setattr("utils.db.guess_catalog_type", lambda database: "shear stud")
     monkeypatch.setattr("utils.shear_studs.get_browser_model",
                         lambda database: _fake_shear_stud_model())
@@ -500,6 +502,7 @@ def _post_with_csrf(client, path, data):
 def test_find_replace_blocks_when_the_snapshot_fails(monkeypatch):
     from app import app
     applied = []
+    monkeypatch.setattr("utils.metadata.block_reason", lambda database: None)
     monkeypatch.setattr("utils.snapshots.create_snapshot",
                         lambda database, reason: (_ for _ in ()).throw(RuntimeError("no backup")))
     monkeypatch.setattr("utils.db.apply_find_replace",
@@ -515,6 +518,7 @@ def test_find_replace_blocks_when_the_snapshot_fails(monkeypatch):
 
 def test_find_replace_reports_the_snapshot_on_success(monkeypatch):
     from app import app
+    monkeypatch.setattr("utils.metadata.block_reason", lambda database: None)
     monkeypatch.setattr("utils.snapshots.create_snapshot",
                         lambda database, reason: {"filename": "SomeDb_2026_x.bak"})
     monkeypatch.setattr("utils.db.apply_find_replace",
@@ -532,6 +536,7 @@ def test_add_diameter_blocks_when_the_snapshot_fails(monkeypatch):
     monkeypatch.setattr("utils.db.guess_catalog_type", lambda database: "bolt")
     monkeypatch.setattr("utils.db.get_catalog_diameters", lambda database: [])
     monkeypatch.setattr("utils.metadata.get", lambda database: {})
+    monkeypatch.setattr("utils.metadata.block_reason", lambda database: None)
     monkeypatch.setattr("utils.snapshots.create_snapshot",
                         lambda database, reason: (_ for _ in ()).throw(RuntimeError("disk full")))
     monkeypatch.setattr("utils.db.apply_clone_diameter",

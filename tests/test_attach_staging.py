@@ -18,6 +18,7 @@ def client(monkeypatch, tmp_path):
     uploads = tmp_path / "uploads"
     uploads.mkdir()
     monkeypatch.setattr(config, "UPLOAD_DIR", str(uploads))
+    monkeypatch.setattr(config, "METADATA_FILE", str(tmp_path / "catalog_metadata.json"))
     calls = {"copies": [], "attached": [], "meta": [], "library": []}
 
     import app as app_module

@@ -20,6 +20,10 @@ docs/references/
 # Pre-change database snapshots (runtime only)
 catalog_studio/snapshots/
 
+# Runtime catalog metadata sidecar (catalog type/version/library provenance).
+# Kept local only; attach/create recreate it atomically at runtime.
+catalog_studio/catalog_metadata.json
+
 # Delivered Astor library samples stay local (large binaries, not for
 # distribution); only the curated sample pairs are tracked.
 samples/Astor*.mdf
