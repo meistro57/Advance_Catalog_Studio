@@ -26,7 +26,9 @@ services:
       CATALOG_STUDIO_DB_PASSWORD: "${MSSQL_SA_PASSWORD:-Scratch2026!Pw}"
       CATALOG_STUDIO_ATTACH_DIR: "/var/opt/mssql/attach"
       CATALOG_STUDIO_METADATA_FILE: "/data/catalog_metadata.json"
+      CATALOG_STUDIO_HOST: "0.0.0.0"
       CATALOG_STUDIO_DEBUG: "0"
+      PORT: "5050"
     volumes:
       - attach-data:/var/opt/mssql/attach
       - uploads:/app/catalog_studio/uploads
@@ -34,7 +36,9 @@ services:
       - snapshots:/app/catalog_studio/snapshots
       - metadata:/data
     ports:
-      - "5050:5050"
+      # Bound to loopback on the host by default; opt into LAN access with
+      # CATALOG_STUDIO_BIND_ADDRESS=0.0.0.0 (no authentication).
+      - "${CATALOG_STUDIO_BIND_ADDRESS:-127.0.0.1}:${CATALOG_STUDIO_HOST_PORT:-5050}:5050"
     depends_on:
       db:
         condition: service_healthy

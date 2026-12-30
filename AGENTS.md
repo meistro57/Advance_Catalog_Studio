@@ -712,7 +712,12 @@ dimension logic of its own.
   (`test_every_writing_post_route_requires_csrf` enforces the split).
 
 - Never point the tool at live Advance Steel databases; keep untouched source
-  copies. The Flask dev server (port 5050, debug on) has no auth.
+  copies. The Flask dev server (port 5050) has no auth and now binds loopback
+  with the debugger off by default (`config.server_settings()`; `CATALOG_STUDIO_HOST`
+  and `CATALOG_STUDIO_DEBUG` opt in, and the debugger is refused on non-loopback
+  hosts). Compose uses the same entry point, binds `0.0.0.0` inside the app
+  container, and publishes the host port on `127.0.0.1` unless
+  `CATALOG_STUDIO_BIND_ADDRESS` is overridden.
 - Editing `catalog_metadata.json` while the app runs: writes are guarded by a
   process-local lock only, so don't hand-edit it mid-session.
 - `MAX_CONTENT_LENGTH` is 500 MB; catalogs can approach that.

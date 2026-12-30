@@ -133,9 +133,22 @@ Open [http://localhost:5050](http://localhost:5050). The compose stack runs both
 containers (`app` and `db`), keeps SQL Server on a private network only (its
 port 1433 is **not** published to the host, so nothing outside the stack can
 use it), and stores uploads, exports, snapshots, metadata and SQL Server data
-in named volumes. Override the `sa` password with `MSSQL_SA_PASSWORD` if needed;
+in named volumes. The app container binds `0.0.0.0:5050` inside the stack but
+the published host port defaults to **loopback only** (`127.0.0.1:5050`), with
+the debugger off. Override the `sa` password with `MSSQL_SA_PASSWORD` if needed;
 the default matches this quick start. Stop the stack with
 `docker compose down` (add `-v` to discard its volumes).
+
+For trusted-LAN access, opt in explicitly on a single command:
+
+```bash
+CATALOG_STUDIO_BIND_ADDRESS=0.0.0.0 docker compose up -d
+```
+
+The workbench has **no authentication** and can modify catalogs: only use this
+on a trusted network, never expose it to the internet, and keep SQL Server
+unpublished. `CATALOG_STUDIO_HOST_PORT` changes the host port if 5050 is taken
+(the container port stays 5050).
 
 The app detects this mode through `CATALOG_STUDIO_LOCAL_SQL=1` (set by
 `docker-compose.yml`): it moves catalog files directly in the shared attach
@@ -225,7 +238,19 @@ catalog can be attached or browsed until it is running again.
 python catalog_studio/app.py
 ```
 
-Open [http://localhost:5050](http://localhost:5050).
+Open [http://localhost:5050](http://localhost:5050). The manual entry point
+binds `CATALOG_STUDIO_HOST` (default `127.0.0.1`, loopback only) and listens on
+`PORT` (default `5050`). The Flask debugger is **off** by default; enable it
+only with `CATALOG_STUDIO_DEBUG=1`, and the app refuses the interactive
+debugger whenever the bind host is not loopback. For deliberate LAN access from
+a trusted machine:
+
+```bash
+CATALOG_STUDIO_HOST=0.0.0.0 python catalog_studio/app.py
+```
+
+There is no authentication; do not expose this port to untrusted networks or
+the internet.
 
 ### Run the tests
 

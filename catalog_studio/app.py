@@ -1939,7 +1939,15 @@ def delete_row_route(database, table, pk_val):
     return redirect(request.form.get("return_to") or url_for("show_table", database=database, table=table))
 
 
+def run_server(environ=None):
+    settings = config.server_settings(environ)
+    if settings["debug_suppressed"]:
+        print(
+            "CATALOG_STUDIO_DEBUG ignored: refusing the interactive debugger "
+            f"on non-loopback host {settings['host']!r}."
+        )
+    app.run(debug=settings["debug"], host=settings["host"], port=settings["port"])
+
+
 if __name__ == "__main__":
-    debug = os.environ.get("CATALOG_STUDIO_DEBUG", "1").strip().lower() not in {"0", "false", "no", "off"}
-    port = int(os.environ.get("PORT", "5050"))
-    app.run(debug=debug, host="0.0.0.0", port=port)
+    run_server()

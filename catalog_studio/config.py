@@ -3,6 +3,7 @@
 component-catalog mdf exports (anchors, bolts, etc.) against a disposable
 SQL Server container. Never touches your live Advance Steel install."""
 
+import ipaddress
 import os
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -20,6 +21,53 @@ def _env_flag(name: str, default: bool = False) -> bool:
     if raw is None:
         return default
     return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _flag_from(environ, name: str, default: bool = False) -> bool:
+    raw = environ.get(name)
+    if raw is None:
+        return default
+    return str(raw).strip().lower() in {"1", "true", "yes", "on"}
+
+
+LOOPBACK_BIND_HOST = "127.0.0.1"
+DEFAULT_PORT = 5050
+
+
+def is_loopback_host(host: str) -> bool:
+    """True for localhost names and loopback IP literals (127.0.0.0/8, ::1)."""
+    value = (host or "").strip().lower()
+    if value.startswith("[") and value.endswith("]"):
+        value = value[1:-1]
+    if value == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(value).is_loopback
+    except ValueError:
+        return False
+
+
+def server_settings(environ=None) -> dict:
+    """Resolve the manual `python catalog_studio/app.py` bind settings.
+
+    Safe defaults: loopback host and the Flask debugger off. `CATALOG_STUDIO_HOST`
+    opts into another interface and `CATALOG_STUDIO_DEBUG` opts into the
+    interactive debugger, which is refused whenever the host is not loopback.
+    """
+    env = os.environ if environ is None else environ
+    host = (env.get("CATALOG_STUDIO_HOST") or LOOPBACK_BIND_HOST).strip() or LOOPBACK_BIND_HOST
+    try:
+        port = int(env.get("PORT", DEFAULT_PORT))
+    except (TypeError, ValueError):
+        port = DEFAULT_PORT
+    debug_requested = _flag_from(env, "CATALOG_STUDIO_DEBUG", False)
+    debug_allowed = debug_requested and is_loopback_host(host)
+    return {
+        "host": host,
+        "port": port,
+        "debug": debug_allowed,
+        "debug_suppressed": debug_requested and not debug_allowed,
+    }
 
 
 def _env_path(name: str, fallback: str) -> str:

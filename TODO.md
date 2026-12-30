@@ -332,3 +332,7 @@ catalog file, operation, expected vs observed, screenshot/log, verdict.
 - [x] Object sets library (issue #22): the table scrolls inside its pane, the
   name field keeps a readable width, and member badges wrap instead of running
   off the page (565 tests).
+- [x] Hardened startup defaults (issue #25): manual runs bind loopback with the
+  debugger off, explicit host/debug env overrides never enable the interactive
+  debugger on a non-loopback bind, and the compose stack publishes port 5050 on
+  loopback by default with explicit LAN opt-in documented.
